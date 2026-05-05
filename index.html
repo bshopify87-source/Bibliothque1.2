@@ -1,0 +1,3361 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bibliothèque Numérique</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Crimson+Pro:ital,wght@0,300;0,400;0,600;1,300&display=swap" rel="stylesheet">
+
+<!-- ═══════════════════════════════════════════════════════
+     FIREBASE — Projet : journal-de-trading-forex
+     Collection dédiée : bibliotheque/  (séparée de animanga/)
+     ═══════════════════════════════════════════════════════ -->
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey:            "AIzaSyAV7XXUzItSCFywNMKYZir_hn9982dfww",
+  authDomain:        "journal-de-trading-forex.firebaseapp.com",
+  projectId:         "journal-de-trading-forex",
+  storageBucket:     "journal-de-trading-forex.firebasestorage.app",
+  messagingSenderId: "474832192074",
+  appId:             "1:474832192074:web:8072b58d1711ae2cfc9cb3",
+  measurementId:     "G-57JKZRWCNY"
+};
+
+// ── Initialisation Firebase ─────────────────────────────
+const fbApp = firebase.initializeApp(firebaseConfig, 'bibliotheque');
+const fbDB  = fbApp.firestore();
+const fbUID = 'biblio-user';
+
+// ── Collections ─────────────────────────────────────────
+function _fbBooksCol()    { return fbDB.collection('bibliotheque').doc(fbUID).collection('books'); }
+function _fbProgressCol() { return fbDB.collection('bibliotheque').doc(fbUID).collection('progress'); }
+
+// ── Sauvegarder les métadonnées d'un PDF importé ────────
+async function fbSaveBook(id, data) {
+  try {
+    await _fbBooksCol().doc(String(id)).set({ ...data, _updatedAt: new Date().toISOString() });
+  } catch(e) { console.error('fbSaveBook error:', e); }
+}
+
+// ── Supprimer un PDF ────────────────────────────────────
+async function fbDeleteBook(id) {
+  try {
+    await _fbBooksCol().doc(String(id)).delete();
+    await _fbProgressCol().doc(String(id)).delete();
+  } catch(e) { console.error('fbDeleteBook error:', e); }
+}
+
+// ── Sauvegarder la progression (page courante) ──────────
+async function fbSaveProgress(id, page, totalPages) {
+  try {
+    const status = (page >= totalPages - 1) ? 'completed' : (page > 0 ? 'reading' : 'new');
+    await _fbProgressCol().doc(String(id)).set({
+      page,
+      totalPages,
+      status,
+      pct: totalPages > 0 ? Math.round((page / Math.max(1, totalPages - 1)) * 100) : 0,
+      _updatedAt: new Date().toISOString()
+    });
+  } catch(e) { console.error('fbSaveProgress error:', e); }
+}
+
+// ── Lire la progression d'un PDF ────────────────────────
+async function fbGetProgress(id) {
+  try {
+    const snap = await _fbProgressCol().doc(String(id)).get();
+    if (snap.exists) return snap.data();
+  } catch(e) { console.error('fbGetProgress error:', e); }
+  return null;
+}
+
+// ── Charger tous les PDFs sauvegardés ───────────────────
+async function fbLoadAllBooks() {
+  try {
+    const snap = await _fbBooksCol().get();
+    const books = [];
+    snap.forEach(doc => {
+      const { _updatedAt, ...data } = doc.data();
+      books.push({ id: doc.id, ...data });
+    });
+    return books;
+  } catch(e) { console.error('fbLoadAllBooks error:', e); return []; }
+}
+
+// ── Charger toutes les progressions ─────────────────────
+async function fbLoadAllProgress() {
+  try {
+    const snap = await _fbProgressCol().get();
+    const result = {};
+    snap.forEach(doc => { result[doc.id] = doc.data(); });
+    return result;
+  } catch(e) { console.error('fbLoadAllProgress error:', e); return {}; }
+}
+
+// ── Statut Firebase dans la topbar ──────────────────────
+function setFbStatus(state) {
+  const el = document.getElementById('fb-status');
+  if (!el) return;
+  const states = {
+    syncing: { icon: '⟳', label: 'Sync...', color: '#ffd166' },
+    synced:  { icon: '☁', label: 'Sauvegardé', color: '#6abf8a' },
+    error:   { icon: '!', label: 'Hors ligne', color: '#e07070' },
+  };
+  const s = states[state] || states.synced;
+  el.innerHTML = `<span style="color:${s.color};font-size:13px">${s.icon}</span><span style="color:${s.color};font-size:11px;letter-spacing:0.5px">${s.label}</span>`;
+}
+</script>
+<!-- ══════════════════════════════════════════════════════ -->
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --ink: #1a1209;
+    --paper: #faf7f0;
+    --parchment: #f2ead6;
+    --gold: #c8922a;
+    --gold-light: #e8c97a;
+    --rust: #8b3a1e;
+    --sage: #4a6741;
+    --muted: #7a6c58;
+    --border: #d4c9b0;
+    --sidebar-dark: #221c10;
+    --reader-bg: #2a2318;
+    --reader-canvas: #3a2e1e;
+    --topbar-bg: var(--ink);
+    --content-bg: var(--parchment);
+    --card-bg: var(--paper);
+    --card-border: var(--border);
+    --text-main: var(--ink);
+    --text-muted: var(--muted);
+  }
+
+  /* ========== MODE JOUR (défaut) ========== */
+  body { background: var(--content-bg); }
+
+  /* ========== MODE NUIT ========== */
+  body.night-mode {
+    --paper: #1e1a14;
+    --parchment: #18140e;
+    --ink: #e8dfc8;
+    --muted: #9a8f7a;
+    --border: #3a3020;
+    --sidebar-dark: #0f0c08;
+    --reader-bg: #0f0c08;
+    --reader-canvas: #181410;
+    --content-bg: #18140e;
+    --card-bg: #1e1a14;
+    --card-border: #3a3020;
+    --text-main: #e8dfc8;
+    --text-muted: #9a8f7a;
+  }
+  body.night-mode .topbar { background: #0f0c08; }
+  body.night-mode .book-page { background: #1e1a14; color: #e8dfc8; }
+  body.night-mode .p-text { color: #d4c9b0; }
+  body.night-mode .src-card { background: #1e1a14; border-color: #3a3020; }
+  body.night-mode .src-card:hover { border-color: var(--gold); }
+  body.night-mode .upload-modal { background: #1e1a14; }
+  body.night-mode .drop-zone { background: #18140e; }
+  body.night-mode .bc-title { color: var(--ink); }
+  body.night-mode .sec-head { color: var(--ink); }
+  body.night-mode .src-title { color: var(--ink); }
+
+  html, body {
+    height: 100%;
+    font-family: 'Crimson Pro', Georgia, serif;
+    background: var(--parchment);
+    color: var(--ink);
+    overflow: hidden;
+  }
+
+  /* ========== LAYOUT ========== */
+  #app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* ========== TOPBAR ========== */
+  .topbar {
+    background: var(--ink);
+    color: var(--paper);
+    padding: 0 24px;
+    height: 54px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-shrink: 0;
+    border-bottom: 3px solid var(--gold);
+    z-index: 10;
+  }
+  .logo {
+    font-family: 'Playfair Display', serif;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--gold-light);
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .logo em { font-style: italic; color: var(--paper); }
+
+  .search-wrap { flex: 1; max-width: 520px; display: flex; gap: 8px; }
+  .search-wrap input {
+    flex: 1;
+    background: rgba(255,255,255,0.09);
+    border: 1px solid rgba(200,146,42,0.4);
+    border-radius: 7px;
+    color: var(--paper);
+    padding: 8px 16px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 15px;
+    outline: none;
+    transition: border-color .2s, background .2s;
+  }
+  .search-wrap input::placeholder { color: rgba(250,247,240,0.38); }
+  .search-wrap input:focus { border-color: var(--gold); background: rgba(255,255,255,0.14); }
+  .search-wrap button {
+    background: var(--gold);
+    border: none;
+    border-radius: 7px;
+    color: var(--ink);
+    padding: 8px 18px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .2s;
+  }
+  .search-wrap button:hover { background: var(--gold-light); }
+
+  .upload-btn {
+    margin-left: auto;
+    background: transparent;
+    border: 1px solid rgba(200,146,42,0.5);
+    border-radius: 7px;
+    color: var(--gold-light);
+    padding: 8px 16px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 14px;
+    cursor: pointer;
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: all .2s;
+  }
+  .upload-btn:hover { background: rgba(200,146,42,0.14); border-color: var(--gold); }
+  .upload-btn svg { width: 15px; height: 15px; }
+
+  /* ========== MAIN ========== */
+  .main { display: flex; flex: 1; overflow: hidden; }
+
+  /* ========== SIDEBAR ========== */
+  .sidebar {
+    width: 248px;
+    background: var(--sidebar-dark);
+    color: var(--paper);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow-y: auto;
+    border-right: 2px solid var(--gold);
+    transition: width .25s;
+  }
+  .sidebar::-webkit-scrollbar { width: 4px; }
+  .sidebar::-webkit-scrollbar-thumb { background: var(--gold); border-radius: 2px; }
+
+  .sb-section { padding: 14px 0; border-bottom: 1px solid rgba(200,146,42,0.18); }
+  .sb-title {
+    font-family: 'Playfair Display', serif;
+    font-size: 10px;
+    letter-spacing: 2.5px;
+    text-transform: uppercase;
+    color: var(--gold);
+    padding: 0 16px 8px;
+    opacity: .8;
+  }
+  .sb-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 16px;
+    cursor: pointer;
+    font-size: 14.5px;
+    color: rgba(250,247,240,0.68);
+    transition: all .15s;
+    border-left: 3px solid transparent;
+    user-select: none;
+  }
+  .sb-item:hover, .sb-item.active {
+    background: rgba(200,146,42,0.12);
+    color: var(--paper);
+    border-left-color: var(--gold);
+  }
+  .sb-item svg { width: 15px; height: 15px; opacity: .65; flex-shrink: 0; }
+  .sb-item.active svg { opacity: 1; }
+
+  .book-thumb {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: background .15s;
+    border-left: 3px solid transparent;
+  }
+  .book-thumb:hover { background: rgba(200,146,42,0.09); border-left-color: rgba(200,146,42,0.35); }
+  .book-thumb.active { background: rgba(200,146,42,0.17); border-left-color: var(--gold); }
+  .bm-cover { width: 28px; height: 38px; border-radius: 2px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+  .bm-info { overflow: hidden; }
+  .bm-title { font-size: 12.5px; font-weight: 600; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+  .bm-sub { font-size: 11px; color: rgba(250,247,240,0.42); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .sb-empty { padding: 10px 16px; font-size: 12px; color: rgba(250,247,240,0.28); font-style: italic; }
+
+  /* ========== CONTENT ========== */
+  .content { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .view { display: none; flex: 1; overflow: hidden; flex-direction: column; }
+  .view.active { display: flex; }
+
+  /* ========== HOME ========== */
+  .home-scroll { overflow-y: auto; padding: 32px 40px; flex: 1; }
+  .home-scroll::-webkit-scrollbar { width: 7px; }
+  .home-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .sec-head { font-family: 'Playfair Display', serif; font-size: 26px; color: var(--ink); margin-bottom: 4px; }
+  .sec-sub { font-size: 14px; color: var(--muted); margin-bottom: 26px; font-style: italic; }
+  .sec-label { font-family: 'Playfair Display', serif; font-size: 16px; color: var(--ink); margin-bottom: 16px; margin-top: 8px; }
+
+  .books-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+    gap: 22px;
+    margin-bottom: 40px;
+  }
+  .book-card { cursor: pointer; transition: transform .22s; }
+  .book-card:hover { transform: translateY(-5px); }
+  .bc-cover {
+    width: 100%;
+    aspect-ratio: 2/3;
+    border-radius: 4px 9px 9px 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 38px;
+    margin-bottom: 10px;
+    box-shadow: -5px 5px 14px rgba(0,0,0,0.28), inset -3px 0 7px rgba(0,0,0,0.18);
+    position: relative;
+    overflow: hidden;
+  }
+  .bc-cover::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 12px; background: rgba(0,0,0,0.22); border-radius: 4px 0 0 4px; }
+  .bc-cover::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg, rgba(255,255,255,0.16) 0%, transparent 52%); }
+  .bc-title { font-size: 13.5px; font-weight: 600; color: var(--ink); line-height: 1.3; margin-bottom: 3px; }
+  .bc-author { font-size: 12px; color: var(--muted); font-style: italic; }
+  .bc-badge { display: inline-block; font-size: 10px; padding: 2px 8px; border-radius: 10px; margin-top: 5px; }
+  .badge-free { background: #dff0da; color: #2d6e25; }
+  .badge-local { background: #e8e0f5; color: #5a3e8c; }
+  .badge-reading { background: #fdf0dd; color: #8b5e1a; }
+
+  /* ========== FAVORIS ========== */
+  .fav-btn {
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    font-size: 18px;
+    padding: 4px;
+    opacity: 0.4;
+    transition: opacity .2s, transform .2s;
+    line-height: 1;
+  }
+  .fav-btn.active { opacity: 1; transform: scale(1.2); }
+  .fav-btn:hover { opacity: 0.8; }
+  .badge-fav { background: #fde8e8; color: #8c2020; }
+
+  /* ========== TTS (LECTURE AUDIO) ========== */
+  .tts-bar {
+    background: var(--ink);
+    border-top: 1px solid rgba(200,146,42,0.25);
+    padding: 10px 22px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+  .tts-btn {
+    background: rgba(200,146,42,0.18);
+    border: 1px solid rgba(200,146,42,0.35);
+    border-radius: 6px;
+    color: var(--gold-light);
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: 'Crimson Pro', serif;
+    transition: all .15s;
+    white-space: nowrap;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .tts-btn:hover { background: rgba(200,146,42,0.32); }
+  .tts-btn.playing { background: rgba(200,146,42,0.38); border-color: var(--gold); }
+  .tts-label { font-size: 12px; color: rgba(250,247,240,0.38); font-style: italic; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 80px; }
+  .tts-speed {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(200,146,42,0.25);
+    border-radius: 5px;
+    color: var(--gold-light);
+    font-size: 12px;
+    padding: 4px 8px;
+    font-family: 'Crimson Pro', serif;
+    cursor: pointer;
+  }
+  .tts-speed:hover { background: rgba(200,146,42,0.18); }
+  .tts-speed.active { background: rgba(200,146,42,0.38); border-color: var(--gold); color: var(--gold); }
+  .tts-voice-select {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(200,146,42,0.25);
+    border-radius: 5px;
+    color: var(--gold-light);
+    font-size: 12px;
+    padding: 4px 8px;
+    font-family: 'Crimson Pro', serif;
+    cursor: pointer;
+    max-width: 160px;
+  }
+  .tts-voice-select option { background: #1a1209; color: #faf7f0; }
+
+  /* Surlignage mot par mot */
+  .tts-word { transition: background .1s; border-radius: 3px; }
+  .tts-word.highlighted { background: rgba(200,146,42,0.38); color: var(--ink); padding: 0 2px; border-radius: 3px; }
+
+  /* ========== PANNEAU ASSISTANT IA ========== */
+  .reader-with-ai { display: flex; flex: 1; overflow: hidden; }
+  .ai-panel {
+    width: 340px;
+    min-width: 340px;
+    background: #0f0c08;
+    border-left: 2px solid rgba(200,146,42,0.35);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: width .3s, min-width .3s, opacity .3s;
+  }
+  .ai-panel.hidden { width: 0; min-width: 0; opacity: 0; border: none; }
+  .ai-panel-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(200,146,42,0.2);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    background: #18140e;
+  }
+  .ai-panel-title {
+    font-family: 'Playfair Display', serif;
+    font-size: 14px;
+    color: var(--gold-light);
+    flex: 1;
+  }
+  .ai-panel-close {
+    background: transparent;
+    border: none;
+    color: rgba(250,247,240,0.4);
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 2px 6px;
+    border-radius: 4px;
+    transition: color .15s;
+  }
+  .ai-panel-close:hover { color: var(--gold); }
+  .ai-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ai-messages::-webkit-scrollbar { width: 4px; }
+  .ai-messages::-webkit-scrollbar-thumb { background: rgba(200,146,42,0.3); border-radius: 2px; }
+  .ai-msg {
+    font-size: 13.5px;
+    line-height: 1.65;
+    padding: 10px 13px;
+    border-radius: 10px;
+    font-family: 'Crimson Pro', serif;
+    max-width: 95%;
+    white-space: pre-wrap;
+  }
+  .ai-msg.user {
+    background: rgba(200,146,42,0.18);
+    color: var(--gold-light);
+    border: 1px solid rgba(200,146,42,0.3);
+    align-self: flex-end;
+    text-align: right;
+  }
+  .ai-msg.assistant {
+    background: #1e1a14;
+    color: #e8dfc8;
+    border: 1px solid rgba(200,146,42,0.12);
+    align-self: flex-start;
+  }
+  .ai-msg.thinking {
+    background: #1e1a14;
+    color: rgba(232,223,200,0.45);
+    border: 1px solid rgba(200,146,42,0.08);
+    font-style: italic;
+    font-size: 13px;
+  }
+  .ai-quick-btns {
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-top: 1px solid rgba(200,146,42,0.12);
+    flex-shrink: 0;
+    background: #18140e;
+  }
+  .ai-quick-label { font-size: 10px; color: rgba(250,247,240,0.3); letter-spacing: 1.5px; text-transform: uppercase; font-family: 'Playfair Display', serif; margin-bottom: 2px; }
+  .ai-quick-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ai-quick-btn {
+    background: rgba(200,146,42,0.1);
+    border: 1px solid rgba(200,146,42,0.22);
+    border-radius: 16px;
+    color: rgba(250,247,240,0.65);
+    font-family: 'Crimson Pro', serif;
+    font-size: 12px;
+    padding: 5px 11px;
+    cursor: pointer;
+    transition: all .15s;
+    white-space: nowrap;
+  }
+  .ai-quick-btn:hover { background: rgba(200,146,42,0.24); color: var(--gold-light); border-color: var(--gold); }
+  .ai-input-row {
+    display: flex;
+    gap: 7px;
+    padding: 10px 14px;
+    border-top: 1px solid rgba(200,146,42,0.12);
+    flex-shrink: 0;
+    background: #0f0c08;
+  }
+  .ai-input {
+    flex: 1;
+    background: #1e1a14;
+    border: 1px solid rgba(200,146,42,0.25);
+    border-radius: 7px;
+    color: #e8dfc8;
+    padding: 8px 12px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 13.5px;
+    outline: none;
+    resize: none;
+    min-height: 36px;
+    max-height: 90px;
+    transition: border-color .2s;
+    line-height: 1.4;
+  }
+  .ai-input::placeholder { color: rgba(232,223,200,0.3); }
+  .ai-input:focus { border-color: var(--gold); }
+  .ai-send-btn {
+    background: var(--gold);
+    border: none;
+    border-radius: 7px;
+    color: var(--ink);
+    padding: 8px 13px;
+    cursor: pointer;
+    font-size: 16px;
+    font-weight: 700;
+    transition: background .15s;
+    align-self: flex-end;
+    flex-shrink: 0;
+  }
+  .ai-send-btn:hover { background: var(--gold-light); }
+  .ai-send-btn:disabled { opacity: .4; cursor: default; }
+  .btn-ai-toggle {
+    background: rgba(100,60,200,0.18);
+    border: 1px solid rgba(150,100,255,0.35);
+    border-radius: 6px;
+    color: #c4a8ff;
+    padding: 6px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: 'Crimson Pro', serif;
+    transition: all .15s;
+    white-space: nowrap;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .btn-ai-toggle:hover { background: rgba(100,60,200,0.32); }
+  .btn-ai-toggle.active { background: rgba(100,60,200,0.38); border-color: #a080ff; color: #d4b8ff; }
+
+  /* ========== TÉLÉCHARGEMENT LIBRE ========== */
+  .download-panel {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 28px;
+  }
+  .dl-panel-title { font-family: 'Playfair Display', serif; font-size: 18px; margin-bottom: 6px; color: var(--text-main); }
+  .dl-panel-sub { font-size: 13px; color: var(--text-muted); font-style: italic; margin-bottom: 16px; }
+  .dl-search-row { display: flex; gap: 8px; margin-bottom: 16px; }
+  .dl-search-row input {
+    flex: 1;
+    background: var(--parchment);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 14px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 15px;
+    color: var(--text-main);
+    outline: none;
+    transition: border-color .2s;
+  }
+  body.night-mode .dl-search-row input { background: #221c10; }
+  .dl-search-row input:focus { border-color: var(--gold); }
+  .dl-search-row select {
+    background: var(--parchment);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 12px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 14px;
+    color: var(--text-main);
+    cursor: pointer;
+  }
+  body.night-mode .dl-search-row select { background: #221c10; }
+  .dl-results { max-height: 340px; overflow-y: auto; }
+  .dl-results::-webkit-scrollbar { width: 5px; }
+  .dl-results::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+  .dl-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .dl-item:last-child { border-bottom: none; }
+  .dl-item-cover { width: 36px; height: 50px; border-radius: 3px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; background: linear-gradient(150deg,#4a6741,#2a3d25); }
+  .dl-item-info { flex: 1; overflow: hidden; }
+  .dl-item-title { font-size: 14px; font-weight: 600; color: var(--text-main); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dl-item-author { font-size: 12px; color: var(--text-muted); font-style: italic; }
+  .dl-item-source { font-size: 11px; color: var(--gold); margin-top: 2px; }
+  .dl-item-acts { display: flex; gap: 6px; flex-shrink: 0; }
+  .btn-dl-small {
+    padding: 5px 11px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-family: 'Crimson Pro', serif;
+    cursor: pointer;
+    border: 1px solid;
+    white-space: nowrap;
+    transition: all .15s;
+  }
+  .btn-dl-read { background: var(--gold); color: var(--ink); border-color: var(--gold); font-weight: 600; }
+  .btn-dl-read:hover { background: #b8821e; }
+  .btn-dl-get { background: transparent; color: var(--sage); border-color: var(--sage); }
+  .btn-dl-get:hover { background: var(--sage); color: white; }
+  .dl-loading { text-align: center; padding: 28px; color: var(--text-muted); font-style: italic; font-size: 14px; }
+  .dl-empty { text-align: center; padding: 28px; color: var(--text-muted); font-style: italic; font-size: 14px; }
+
+  /* ========== SOURCES LIBRES (sources panel) ========== */
+  .sources-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
+  .source-chip {
+    padding: 7px 16px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-family: 'Crimson Pro', serif;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    background: transparent;
+    transition: all .15s;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .source-chip:hover, .source-chip.active { background: var(--gold); color: var(--ink); border-color: var(--gold); font-weight: 600; }
+
+  /* ========== THEME TOGGLE ========== */
+  .theme-toggle {
+    background: transparent;
+    border: 1px solid rgba(200,146,42,0.4);
+    border-radius: 20px;
+    padding: 5px 12px;
+    color: var(--gold-light);
+    font-size: 13px;
+    cursor: pointer;
+    font-family: 'Crimson Pro', serif;
+    display: flex; align-items: center; gap: 6px;
+    transition: all .2s;
+    white-space: nowrap;
+  }
+  .theme-toggle:hover { background: rgba(200,146,42,0.14); }
+
+  /* ========== PROGRESSION ========== */
+  .prog-badge {
+    display: inline-block;
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 8px;
+    background: #fdf0dd;
+    color: #8b5e1a;
+    margin-top: 3px;
+  }
+  body.night-mode .prog-badge { background: #3a2e1e; color: #e8c97a; }
+
+  /* ========== SEARCH ========== */
+  .search-scroll { overflow-y: auto; padding: 28px 40px; flex: 1; }
+  .s-loading { display: none; text-align: center; padding: 50px; color: var(--muted); font-style: italic; font-size: 15px; }
+  .spinner { display: inline-block; width: 26px; height: 26px; border: 2px solid var(--border); border-top-color: var(--gold); border-radius: 50%; animation: spin .8s linear infinite; margin-bottom: 14px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .src-card {
+    display: flex;
+    gap: 16px;
+    padding: 18px;
+    background: var(--paper);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 14px;
+    cursor: pointer;
+    transition: box-shadow .2s, border-color .2s, transform .15s;
+  }
+  .src-card:hover { box-shadow: 0 5px 20px rgba(0,0,0,0.10); border-color: var(--gold); transform: translateY(-2px); }
+  .src-cover { width: 62px; height: 84px; border-radius: 3px 7px 7px 3px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; box-shadow: -4px 4px 10px rgba(0,0,0,0.22); position: relative; overflow: hidden; }
+  .src-cover::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 8px; background: rgba(0,0,0,0.18); }
+  .src-info { flex: 1; }
+  .src-title { font-family: 'Playfair Display', serif; font-size: 18px; margin-bottom: 3px; }
+  .src-author { font-size: 13.5px; color: var(--muted); font-style: italic; margin-bottom: 7px; }
+  .src-desc { font-size: 13px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+  .src-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn-sm { padding: 6px 14px; border-radius: 6px; font-family: 'Crimson Pro', serif; font-size: 13.5px; cursor: pointer; transition: all .15s; border: 1px solid; }
+  .btn-read { background: var(--gold); color: var(--ink); border-color: var(--gold); font-weight: 600; }
+  .btn-read:hover { background: #b8821e; }
+  .btn-dl { background: transparent; color: var(--sage); border-color: var(--sage); }
+  .btn-dl:hover { background: var(--sage); color: white; }
+
+  /* ========== TEXT READER ========== */
+  .reader-view { background: var(--reader-bg); }
+  .reader-topbar {
+    background: var(--ink);
+    border-bottom: 1px solid rgba(200,146,42,0.3);
+    padding: 10px 22px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .r-meta { flex: 1; overflow: hidden; }
+  .r-title { font-family: 'Playfair Display', serif; font-size: 15px; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+  .r-author { font-size: 11.5px; color: var(--gold); font-style: italic; }
+  .r-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .ctrl-btn {
+    background: rgba(200,146,42,0.14);
+    border: 1px solid rgba(200,146,42,0.32);
+    border-radius: 6px;
+    color: var(--gold-light);
+    padding: 6px 13px;
+    font-size: 13px;
+    cursor: pointer;
+    font-family: 'Crimson Pro', serif;
+    transition: all .15s;
+    white-space: nowrap;
+  }
+  .ctrl-btn:hover { background: rgba(200,146,42,0.28); }
+  .ctrl-btn:disabled { opacity: .35; cursor: default; pointer-events: none; }
+  .page-ind { font-size: 13px; color: rgba(250,247,240,0.45); padding: 0 8px; font-style: italic; white-space: nowrap; }
+
+  .text-canvas {
+    flex: 1;
+    overflow-y: auto;
+    padding: 36px 24px;
+    display: flex;
+    justify-content: center;
+    background: var(--reader-canvas);
+  }
+  .text-canvas::-webkit-scrollbar { width: 7px; }
+  .text-canvas::-webkit-scrollbar-thumb { background: rgba(200,146,42,0.38); border-radius: 4px; }
+
+  .book-page {
+    background: var(--paper);
+    width: 100%;
+    max-width: 700px;
+    min-height: 860px;
+    border-radius: 4px;
+    box-shadow: 0 10px 48px rgba(0,0,0,0.65);
+    padding: 64px 76px;
+    position: relative;
+  }
+  .book-page::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 44px; background: linear-gradient(90deg, rgba(0,0,0,0.09) 0%, transparent 100%); border-radius: 4px 0 0 4px; pointer-events: none; }
+  .p-chapter { font-family: 'Playfair Display', serif; font-size: 11px; letter-spacing: 3.5px; text-transform: uppercase; color: var(--gold); margin-bottom: 36px; text-align: center; }
+  .p-title { font-family: 'Playfair Display', serif; font-size: 30px; color: var(--ink); margin-bottom: 32px; text-align: center; line-height: 1.3; }
+  .p-text { font-family: 'Crimson Pro', serif; font-size: 18px; line-height: 1.9; color: #2a1e0e; text-align: justify; hyphens: auto; }
+  .p-text p { margin-bottom: 1.3em; }
+  .p-text p:first-of-type::first-letter { font-family: 'Playfair Display', serif; font-size: 58px; font-weight: 700; float: left; line-height: .82; margin: 7px 7px 0 0; color: var(--rust); }
+  .p-num { position: absolute; bottom: 30px; left: 0; right: 0; text-align: center; font-size: 12px; color: var(--muted); font-style: italic; letter-spacing: 1.5px; }
+
+  /* ========== PDF READER ========== */
+  .pdf-progress { height: 3px; background: rgba(200,146,42,0.18); flex-shrink: 0; }
+  .pdf-progress-bar { height: 100%; background: var(--gold); transition: width .3s; width: 0%; }
+
+  .pdf-loading {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    gap: 16px;
+    color: rgba(250,247,240,0.45);
+    font-style: italic;
+    font-size: 15px;
+    background: var(--reader-canvas);
+  }
+  .pdf-loading.show { display: flex; }
+
+  .pdf-canvas-wrap {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 24px;
+    gap: 22px;
+    background: var(--reader-canvas);
+  }
+  .pdf-canvas-wrap::-webkit-scrollbar { width: 8px; height: 8px; }
+  .pdf-canvas-wrap::-webkit-scrollbar-thumb { background: rgba(200,146,42,0.38); border-radius: 4px; }
+
+  .pdf-page-wrap { position: relative; box-shadow: 0 10px 48px rgba(0,0,0,0.7); border-radius: 2px; background: #fff; line-height: 0; }
+  .pdf-page-wrap canvas { display: block; border-radius: 2px; max-width: 100%; }
+  .page-label { text-align: center; font-size: 12px; color: rgba(250,247,240,0.32); font-style: italic; font-family: 'Crimson Pro', serif; padding-bottom: 4px; }
+
+  /* ========== LIBRARY ========== */
+  .lib-scroll { overflow-y: auto; padding: 32px 40px; flex: 1; }
+
+  /* ========== UPLOAD MODAL ========== */
+  .upload-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(26,18,9,0.88);
+    z-index: 200;
+    align-items: center;
+    justify-content: center;
+  }
+  .upload-overlay.open { display: flex; }
+  .upload-modal {
+    background: var(--paper);
+    border: 2px solid var(--gold);
+    border-radius: 14px;
+    padding: 44px;
+    width: 480px;
+    max-width: 95vw;
+    text-align: center;
+    animation: fadeUp .25s ease;
+  }
+  @keyframes fadeUp { from { opacity:0; transform: translateY(16px); } to { opacity:1; transform: translateY(0); } }
+  .upload-modal h2 { font-family: 'Playfair Display', serif; font-size: 24px; color: var(--ink); margin-bottom: 8px; }
+  .upload-modal p { font-size: 14px; color: var(--muted); margin-bottom: 26px; font-style: italic; }
+  .drop-zone {
+    border: 2px dashed var(--border);
+    border-radius: 10px;
+    padding: 44px 24px;
+    margin-bottom: 22px;
+    cursor: pointer;
+    transition: all .2s;
+    background: var(--parchment);
+    display: block;
+  }
+  .drop-zone:hover, .drop-zone.drag { border-color: var(--gold); background: #f7f0de; }
+  .drop-zone svg { width: 44px; height: 44px; color: var(--gold); margin-bottom: 14px; display: block; margin-left: auto; margin-right: auto; }
+  .drop-zone p { color: var(--muted); font-size: 15px; margin: 0; }
+  .drop-zone strong { color: var(--ink); }
+  .drop-zone input { display: none; }
+  .modal-acts { display: flex; gap: 10px; justify-content: center; }
+  .btn-cancel { background: transparent; border: 1px solid var(--border); border-radius: 7px; padding: 8px 22px; font-family: 'Crimson Pro', serif; font-size: 15px; cursor: pointer; color: var(--muted); transition: all .15s; }
+  .btn-cancel:hover { border-color: var(--muted); color: var(--ink); }
+
+  /* ========== EMPTY STATE ========== */
+  .empty-state { text-align: center; padding: 70px 20px; color: var(--muted); }
+  .empty-state svg { width: 52px; height: 52px; margin: 0 auto 18px; display: block; opacity: .35; }
+  .empty-state h3 { font-family: 'Playfair Display', serif; font-size: 21px; margin-bottom: 8px; color: var(--ink); }
+  .empty-state p { font-size: 14px; font-style: italic; }
+
+  /* ========== TOAST ========== */
+  .toast {
+    position: fixed;
+    bottom: 28px;
+    right: 28px;
+    background: var(--ink);
+    color: var(--paper);
+    border: 1px solid var(--gold);
+    border-radius: 8px;
+    padding: 12px 20px;
+    font-size: 14px;
+    font-family: 'Crimson Pro', serif;
+    z-index: 300;
+    opacity: 0;
+    transform: translateY(10px);
+    transition: all .3s;
+    pointer-events: none;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  /* ========== BOUTON CLÉ API ========== */
+  .api-key-btn {
+    background: transparent;
+    border: 1px solid rgba(200,146,42,0.4);
+    border-radius: 7px;
+    color: var(--gold-light);
+    padding: 7px 13px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: all .2s;
+    white-space: nowrap;
+  }
+  .api-key-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .api-key-btn:hover { background: rgba(200,146,42,0.14); border-color: var(--gold); }
+  .api-key-btn.configured { border-color: #4caf80; color: #7de0a8; }
+  .api-key-btn.configured:hover { background: rgba(76,175,128,0.12); }
+
+  /* ========== MODAL CLÉ API ========== */
+  .apikey-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(26,18,9,0.88);
+    z-index: 250;
+    align-items: center;
+    justify-content: center;
+  }
+  .apikey-overlay.open { display: flex; }
+  .apikey-modal {
+    background: var(--paper);
+    border: 2px solid var(--gold);
+    border-radius: 14px;
+    padding: 38px 40px 32px;
+    width: 500px;
+    max-width: 95vw;
+    animation: fadeUp .25s ease;
+  }
+  body.night-mode .apikey-modal { background: #1e1a14; }
+  .apikey-modal h2 {
+    font-family: 'Playfair Display', serif;
+    font-size: 22px;
+    color: var(--ink);
+    margin-bottom: 6px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .apikey-modal p {
+    font-size: 13.5px;
+    color: var(--muted);
+    margin-bottom: 22px;
+    font-style: italic;
+    line-height: 1.6;
+  }
+  .apikey-modal a { color: var(--gold); text-decoration: none; }
+  .apikey-modal a:hover { text-decoration: underline; }
+  .apikey-input-wrap {
+    position: relative;
+    margin-bottom: 10px;
+  }
+  .apikey-input {
+    width: 100%;
+    background: var(--parchment);
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 44px 11px 14px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 15px;
+    color: var(--text-main);
+    outline: none;
+    transition: border-color .2s;
+    letter-spacing: 0.5px;
+  }
+  body.night-mode .apikey-input { background: #221c10; }
+  .apikey-input:focus { border-color: var(--gold); }
+  .apikey-eye {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: var(--muted);
+    font-size: 16px;
+    padding: 2px;
+  }
+  .apikey-eye:hover { color: var(--ink); }
+  .apikey-status-msg {
+    font-size: 12.5px;
+    margin-bottom: 18px;
+    min-height: 18px;
+    font-style: italic;
+  }
+  .apikey-status-msg.ok { color: #4caf80; }
+  .apikey-status-msg.err { color: #e07070; }
+  .apikey-status-msg.info { color: var(--muted); }
+  .apikey-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .btn-apikey-save {
+    background: var(--gold);
+    border: none;
+    border-radius: 7px;
+    color: var(--ink);
+    padding: 9px 22px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .btn-apikey-save:hover { background: var(--gold-light); }
+  .btn-apikey-clear {
+    background: transparent;
+    border: 1px solid #c07070;
+    border-radius: 7px;
+    color: #c07070;
+    padding: 9px 18px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .btn-apikey-clear:hover { background: rgba(192,112,112,0.12); }
+  .apikey-info-box {
+    background: rgba(200,146,42,0.08);
+    border: 1px solid rgba(200,146,42,0.22);
+    border-radius: 8px;
+    padding: 12px 15px;
+    margin-bottom: 20px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .apikey-info-box strong { color: var(--ink); }
+  .zoom-lbl { font-size: 12px; color: rgba(250,247,240,0.5); padding: 0 4px; min-width: 44px; text-align: center; }
+
+  /* ========== PROGRESS READING BAR ========== */
+  .reading-bar { height: 3px; background: var(--parchment); flex-shrink: 0; }
+  .reading-bar-fill { height: 100%; background: var(--gold); transition: width .4s; }
+
+  /* ========== FIREBASE STATUS ========== */
+  .fb-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border: 1px solid rgba(200,146,42,0.25);
+    border-radius: 6px;
+    background: rgba(255,255,255,0.05);
+    white-space: nowrap;
+    min-width: 96px;
+  }
+
+  /* ========== PROGRESSION PDF ========== */
+  .pdf-prog-wrap {
+    margin-top: 6px;
+  }
+  .pdf-prog-bar-bg {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    margin-top: 4px;
+    overflow: hidden;
+  }
+  .pdf-prog-bar-fill {
+    height: 100%;
+    background: var(--gold);
+    border-radius: 2px;
+    transition: width .4s;
+  }
+  .pdf-prog-label {
+    font-size: 10.5px;
+    color: var(--muted);
+    font-style: italic;
+  }
+  .badge-completed { background: #dff5ea; color: #2d6e4a; }
+  body.night-mode .badge-completed { background: #1a3d2a; color: #7de0a8; }
+  .badge-reading   { background: #fdf0dd; color: #8b5e1a; }
+  body.night-mode .badge-reading { background: #3a2610; color: #e8c97a; }
+
+  /* ========== BOUTON REPRENDRE ========== */
+  .btn-resume {
+    display: inline-block;
+    margin-top: 6px;
+    padding: 4px 10px;
+    background: var(--gold);
+    color: var(--ink);
+    border: none;
+    border-radius: 5px;
+    font-family: 'Crimson Pro', serif;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background .15s;
+  }
+  .btn-resume:hover { background: var(--gold-light); }
+
+  /* ══════════════════════════════════════════
+     RESPONSIVE MOBILE (≤ 768px)
+     ══════════════════════════════════════════ */
+  @media (max-width: 768px) {
+    .topbar { padding: 0 12px; height: auto; min-height: 54px; flex-wrap: wrap; gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+    .logo { font-size: 18px; flex-shrink: 0; }
+    .search-wrap { order: 3; flex: 0 0 100%; max-width: 100%; }
+    .search-wrap input { font-size: 14px; padding: 7px 12px; }
+    .search-wrap button { padding: 7px 14px; font-size: 13px; }
+    .theme-toggle { display: none; }
+    .api-key-btn  { display: none; }
+    .fb-status    { display: none; }
+    .upload-btn   { padding: 6px 10px; font-size: 13px; gap: 5px; }
+    .upload-btn span { display: none; }
+    .main { flex-direction: column; }
+    .sidebar { width: 100% !important; height: auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; border-right: none; border-top: 2px solid var(--gold); order: 2; flex-shrink: 0; scrollbar-width: none; }
+    .sidebar::-webkit-scrollbar { display: none; }
+    .sb-section:not(:first-child) { display: none; }
+    .sb-section:first-child { padding: 0; border-bottom: none; display: flex; flex-direction: row; width: 100%; justify-content: space-around; }
+    .sb-title { display: none; }
+    .sb-item { flex-direction: column; gap: 3px; padding: 8px 6px; font-size: 10px; text-align: center; border-left: none; border-top: 3px solid transparent; flex: 1; min-width: 56px; justify-content: center; align-items: center; }
+    .sb-item:hover, .sb-item.active { border-left: none; border-top-color: var(--gold); background: rgba(200,146,42,0.12); }
+    .sb-item svg { width: 20px; height: 20px; opacity: .8; }
+    .content { order: 1; flex: 1; min-height: 0; }
+    .home-scroll { padding: 18px 16px; }
+    .lib-scroll  { padding: 18px 16px; }
+    .search-scroll { padding: 18px 16px; }
+    .sec-head { font-size: 20px; }
+    .sec-sub  { font-size: 13px; margin-bottom: 16px; }
+    .sec-label { font-size: 14px; margin-bottom: 12px; }
+    .books-grid { grid-template-columns: repeat(2, 1fr); gap: 14px; margin-bottom: 28px; }
+    .bc-cover { font-size: 28px; }
+    .bc-title  { font-size: 12px; }
+    .bc-author { font-size: 11px; }
+    .bc-badge  { font-size: 9px; padding: 1px 6px; }
+    .src-card { flex-direction: column; gap: 10px; padding: 14px; }
+    .src-cover { width: 48px; height: 64px; font-size: 22px; }
+    .src-title { font-size: 15px; }
+    .src-author { font-size: 12px; }
+    .src-desc  { font-size: 12px; }
+    .btn-sm    { font-size: 12px; padding: 5px 10px; }
+    .reader-topbar { padding: 8px 12px; flex-wrap: wrap; gap: 6px; }
+    .r-title  { font-size: 13px; }
+    .r-author { font-size: 10px; }
+    .r-controls { width: 100%; flex-wrap: wrap; gap: 4px; justify-content: flex-start; }
+    .ctrl-btn { padding: 5px 9px; font-size: 11px; }
+    .page-ind { font-size: 11px; padding: 0 4px; }
+    .btn-ai-toggle { font-size: 11px; padding: 5px 8px; }
+    .tts-bar { padding: 8px 12px; gap: 6px; }
+    .tts-btn  { padding: 5px 10px; font-size: 12px; }
+    .tts-speed { font-size: 11px; padding: 4px 6px; }
+    .tts-label { font-size: 11px; }
+    .tts-voice-select { max-width: 120px; font-size: 11px; }
+    .text-canvas { padding: 12px 8px; }
+    .book-page { padding: 28px 22px 48px; min-height: unset; border-radius: 3px; }
+    .book-page::before { width: 20px; }
+    .p-chapter { font-size: 9px; letter-spacing: 2px; margin-bottom: 18px; }
+    .p-title   { font-size: 20px; margin-bottom: 18px; }
+    .p-text    { font-size: 16px; line-height: 1.75; }
+    .p-text p:first-of-type::first-letter { font-size: 42px; }
+    .p-num     { bottom: 16px; font-size: 11px; }
+    .zoom-lbl { min-width: 36px; font-size: 11px; }
+    .pdf-canvas-wrap { padding: 12px 6px; gap: 12px; }
+    .reader-with-ai { flex-direction: column; }
+    .ai-panel { width: 100% !important; max-width: 100% !important; border-left: none !important; border-top: 1px solid rgba(200,146,42,0.25); height: 45vh; }
+    .upload-modal { padding: 24px 18px; }
+    .upload-modal h2 { font-size: 19px; }
+    .drop-zone { padding: 28px 16px; }
+    .drop-zone svg { width: 32px; height: 32px; }
+    .drop-zone p { font-size: 13px; }
+    .apikey-modal { padding: 24px 18px 20px; }
+    .apikey-modal h2 { font-size: 18px; }
+    .toast { bottom: 80px; right: 12px; left: 12px; text-align: center; font-size: 13px; }
+    .dl-search-row { flex-direction: column; gap: 8px; }
+    .dl-search-row input, .dl-search-row select { width: 100%; }
+    .sources-grid { gap: 7px; }
+    .source-chip { font-size: 12px; padding: 6px 12px; }
+    .dl-item-acts { flex-direction: column; gap: 4px; }
+    .pdf-delete-btn { opacity: 1 !important; width: 24px; height: 24px; font-size: 12px; }
+  }
+  @media (max-width: 380px) {
+    .books-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .sb-item { font-size: 9px; min-width: 44px; }
+    .ctrl-btn { padding: 4px 7px; font-size: 10px; }
+    .p-text { font-size: 15px; }
+    .book-page { padding: 22px 16px 44px; }
+  }
+
+  /* ── Bouton supprimer PDF ── */
+  .pdf-delete-btn {
+    position: absolute; top: 5px; right: 5px;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: rgba(180,50,50,0.85); border: none;
+    color: #fff; font-size: 11px; font-weight: 700;
+    cursor: pointer; display: flex; align-items: center;
+    justify-content: center; opacity: 0;
+    transition: opacity .15s, background .15s;
+    z-index: 5; line-height: 1; padding: 0;
+  }
+  .book-card:hover .pdf-delete-btn { opacity: 1; }
+  .pdf-delete-btn:hover { background: rgba(200,30,30,1); }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- TOPBAR -->
+  <div class="topbar">
+    <div class="logo">Biblio<em>thèque</em></div>
+    <div class="search-wrap">
+      <input type="text" id="searchInput" placeholder="Rechercher un titre, un auteur…">
+      <button onclick="doSearch()">Rechercher</button>
+    </div>
+    <button class="theme-toggle" onclick="toggleNightMode()" id="themeBtn">🌙 Nuit</button>
+    <button class="api-key-btn" onclick="openApiKeyModal()" id="apiKeyBtn" title="Configurer la clé API pour l'assistant IA">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+      <span id="apiKeyStatus">Clé API</span>
+    </button>
+    <div class="fb-status" id="fb-status">
+      <span style="color:#9a8f7a;font-size:13px">☁</span>
+      <span style="color:#9a8f7a;font-size:11px">Firebase</span>
+    </div>
+    <button class="upload-btn" onclick="openUpload()">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>
+      <span>Importer un PDF</span>
+    </button>
+  </div>
+
+  <!-- MAIN -->
+  <div class="main">
+
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <div class="sb-section">
+        <div class="sb-title">Navigation</div>
+        <div class="sb-item active" id="nav-home" onclick="showView('home',this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          Accueil
+        </div>
+        <div class="sb-item" id="nav-search" onclick="showView('search',this);doSearch()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          Explorer les livres
+        </div>
+        <div class="sb-item" id="nav-download" onclick="showView('download',this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+          Télécharger des livres
+        </div>
+        <div class="sb-item" id="nav-favorites" onclick="showView('favorites',this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26"/></svg>
+          Mes Favoris
+        </div>
+        <div class="sb-item" id="nav-library" onclick="showView('library',this)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+          Ma bibliothèque
+        </div>
+      </div>
+      <div class="sb-section">
+        <div class="sb-title">Classiques gratuits</div>
+        <div id="classicsList"></div>
+      </div>
+      <div class="sb-section">
+        <div class="sb-title">PDFs importés</div>
+        <div id="myPDFsList"><div class="sb-empty">Aucun PDF importé</div></div>
+      </div>
+    </div>
+
+    <!-- CONTENT -->
+    <div class="content">
+
+      <!-- HOME VIEW -->
+      <div class="view active" id="view-home">
+        <div class="home-scroll">
+          <div class="sec-head">Bonne lecture !</div>
+          <div class="sec-sub">Parcourez les classiques du domaine public ou importez vos propres PDFs</div>
+
+          <div class="sec-label">Classiques gratuits</div>
+          <div class="books-grid" id="homeGrid"></div>
+
+          <div class="sec-label">Mes PDFs importés</div>
+          <div id="homeLocalEmpty" style="font-size:14px;font-style:italic;color:var(--muted);margin-bottom:32px">
+            Aucun PDF importé — cliquez sur « Importer un PDF » pour commencer.
+          </div>
+          <div class="books-grid" id="homeLocalGrid" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- SEARCH VIEW -->
+      <div class="view" id="view-search">
+        <div class="search-scroll">
+          <div class="sec-head" style="margin-bottom:18px">Résultats de recherche</div>
+          <div class="s-loading" id="sLoading"><div class="spinner"></div><div>Recherche en cours…</div></div>
+          <div id="searchResults"></div>
+        </div>
+      </div>
+
+      <!-- LIBRARY VIEW -->
+      <div class="view" id="view-library">
+        <div class="lib-scroll">
+          <div class="sec-head">Ma bibliothèque</div>
+          <div class="sec-sub">Tous vos fichiers PDF importés</div>
+          <div id="libEmpty" class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19.5A2.5 2.5 0 016.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 014 19.5v-15A2.5 2.5 0 016.5 2z"/></svg>
+            <h3>Bibliothèque vide</h3>
+            <p>Importez un PDF pour qu'il apparaisse ici</p>
+          </div>
+          <div class="books-grid" id="libGrid" style="display:none"></div>
+        </div>
+      </div>
+
+      <!-- TEXT READER VIEW -->
+      <div class="view reader-view" id="view-reader">
+        <div class="reader-topbar">
+          <button class="ctrl-btn" onclick="goBack()">← Retour</button>
+          <div class="r-meta">
+            <div class="r-title" id="rTitle">Titre</div>
+            <div class="r-author" id="rAuthor">Auteur</div>
+          </div>
+          <div class="r-controls">
+            <button class="fav-btn" id="readerFavBtn" onclick="toggleFavorite(currentClassicId)" title="Ajouter aux favoris">⭐</button>
+            <button class="ctrl-btn" id="btnPrev" onclick="prevPage()">&#8249; Précédent</button>
+            <span class="page-ind" id="pageInd">1 / 2</span>
+            <button class="ctrl-btn" id="btnNext" onclick="nextPage()">Suivant &#8250;</button>
+            <button class="ctrl-btn" onclick="downloadClassic()" title="Télécharger sur Project Gutenberg">⬇ Télécharger</button>
+            <button class="btn-ai-toggle" id="aiToggleBtn" onclick="toggleAIPanel()" title="Assistant IA">&#10022; Assistant IA</button>
+          </div>
+        </div>
+        <!-- TTS BAR -->
+        <div class="tts-bar" id="ttsBar">
+          <button class="tts-btn" id="ttsPlayBtn" onclick="ttsToggle()">🔊 Écouter</button>
+          <button class="tts-btn" onclick="ttsStop()" title="Arrêter">⏹</button>
+          <span class="tts-label" id="ttsLabel">Lecture audio de la page</span>
+          <select class="tts-voice-select" id="ttsVoiceSelect" onchange="ttsSelectVoice(this.value)" title="Choisir une voix"></select>
+          <span style="font-size:12px;color:rgba(250,247,240,0.4);margin-right:2px">Vitesse :</span>
+          <button class="tts-speed" id="speed075" onclick="ttsChangeSpeed(0.75,this)">0.75×</button>
+          <button class="tts-speed active" id="speed1" onclick="ttsChangeSpeed(1,this)">1×</button>
+          <button class="tts-speed" id="speed125" onclick="ttsChangeSpeed(1.25,this)">1.25×</button>
+          <button class="tts-speed" id="speed15" onclick="ttsChangeSpeed(1.5,this)">1.5×</button>
+        </div>
+        <div class="reading-bar"><div class="reading-bar-fill" id="readingBar"></div></div>
+        <!-- Lecteur + panneau IA côte à côte -->
+        <div class="reader-with-ai">
+          <div class="text-canvas" id="textCanvas">
+            <div class="book-page">
+              <div class="p-chapter" id="pChapter"></div>
+              <div class="p-title" id="pTitle"></div>
+              <div class="p-text" id="pContent"></div>
+              <div class="p-num" id="pNum"></div>
+            </div>
+          </div>
+          <!-- PANNEAU ASSISTANT IA -->
+          <div class="ai-panel hidden" id="aiPanel">
+            <div class="ai-panel-head">
+              <span style="font-size:18px">&#10022;</span>
+              <div class="ai-panel-title">Assistant IA</div>
+              <button class="ai-panel-close" onclick="toggleAIPanel()">✕</button>
+            </div>
+            <div class="ai-messages" id="aiMessages">
+              <div class="ai-msg assistant">Bonjour ! Je suis votre assistant de lecture. Je peux résumer le passage en cours, l'expliquer, analyser les personnages, ou répondre à vos questions sur le texte. Que souhaitez-vous ?</div>
+            </div>
+            <div class="ai-quick-btns">
+              <div class="ai-quick-label">Actions rapides</div>
+              <div class="ai-quick-row">
+                <button class="ai-quick-btn" onclick="aiQuick('Résume ce passage en 3-4 phrases simples.')">📝 Résumer</button>
+                <button class="ai-quick-btn" onclick="aiQuick('Explique le contexte historique et littéraire de ce passage.')">📚 Contexte</button>
+                <button class="ai-quick-btn" onclick="aiQuick('Quels sont les personnages présents et leurs caractéristiques ?')">👤 Personnages</button>
+                <button class="ai-quick-btn" onclick="aiQuick('Quels sont les thèmes principaux de ce passage ?')">🎭 Thèmes</button>
+                <button class="ai-quick-btn" onclick="aiQuick('Explique les mots ou expressions difficiles dans ce texte.')">🔍 Vocabulaire</button>
+                <button class="ai-quick-btn" onclick="aiQuick('Quelle est l\'atmosphère et le ton de ce passage ?')">🎨 Atmosphère</button>
+              </div>
+            </div>
+            <div class="ai-input-row">
+              <textarea class="ai-input" id="aiInput" placeholder="Posez une question sur ce passage…" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();aiSend();}"></textarea>
+              <button class="ai-send-btn" id="aiSendBtn" onclick="aiSend()">&#10148;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- DOWNLOAD VIEW -->
+      <div class="view" id="view-download">
+        <div class="home-scroll">
+          <div class="sec-head">Télécharger des livres gratuits</div>
+          <div class="sec-sub">Recherchez parmi des milliers de livres du domaine public, 100% gratuits et légaux</div>
+          <div class="download-panel">
+            <div class="dl-panel-title">📚 Sources disponibles</div>
+            <div class="dl-panel-sub">Toutes ces sources proposent des livres libres de droits, gratuitement et légalement</div>
+            <div class="sources-grid">
+              <button class="source-chip active" onclick="setSource('gutenberg',this)">📖 Project Gutenberg</button>
+              <button class="source-chip" onclick="setSource('openlibrary',this)">🏛 Open Library</button>
+              <button class="source-chip" onclick="setSource('standardebooks',this)">✨ Standard Ebooks</button>
+              <button class="source-chip" onclick="setSource('feedbooks',this)">📑 Feedbooks</button>
+            </div>
+            <div class="dl-search-row">
+              <input type="text" id="dlSearchInput" placeholder="Rechercher un titre ou un auteur…" onkeypress="if(event.key==='Enter')doDownloadSearch()">
+              <select id="dlLang">
+                <option value="fr">Français</option>
+                <option value="en">English</option>
+                <option value="es">Español</option>
+                <option value="de">Deutsch</option>
+                <option value="all">Toutes langues</option>
+              </select>
+              <button class="search-wrap button" style="background:var(--gold);border:none;border-radius:7px;color:var(--ink);padding:9px 20px;font-family:'Crimson Pro',serif;font-size:15px;font-weight:600;cursor:pointer" onclick="doDownloadSearch()">🔍 Chercher</button>
+            </div>
+            <div id="dlResults"><div class="dl-empty">Entrez un titre ou un auteur pour rechercher des livres gratuits</div></div>
+          </div>
+          <div class="download-panel">
+            <div class="dl-panel-title">🌟 Suggestions populaires</div>
+            <div class="dl-panel-sub">Grands classiques disponibles gratuitement</div>
+            <div id="dlSuggestions"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FAVORITES VIEW -->
+      <div class="view" id="view-favorites">
+        <div class="home-scroll">
+          <div class="sec-head">⭐ Mes Favoris</div>
+          <div class="sec-sub">Vos livres marqués comme favoris</div>
+          <div id="favEmpty" class="empty-state" style="display:none">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26"/></svg>
+            <h3>Aucun favori</h3>
+            <p>Cliquez sur ⭐ dans un livre pour l'ajouter ici</p>
+          </div>
+          <div class="books-grid" id="favGrid"></div>
+        </div>
+      </div>
+
+      <!-- PDF READER VIEW -->
+      <div class="view reader-view" id="view-pdfreader">
+        <div class="reader-topbar">
+          <button class="ctrl-btn" onclick="goBack()">← Retour</button>
+          <div class="r-meta">
+            <div class="r-title" id="pdfTitle">PDF</div>
+            <div class="r-author" id="pdfAuthor">Fichier importé</div>
+          </div>
+          <div class="r-controls">
+            <button class="ctrl-btn" id="pdfBtnPrev" onclick="pdfPrevPage()">&#8249; Préc.</button>
+            <span class="page-ind" id="pdfPageInd">1 / ?</span>
+            <button class="ctrl-btn" id="pdfBtnNext" onclick="pdfNextPage()">Suiv. &#8250;</button>
+            <span style="color:rgba(250,247,240,0.25);padding:0 2px">|</span>
+            <button class="ctrl-btn" onclick="pdfZoomOut()">−</button>
+            <span class="zoom-lbl" id="zoomLbl">120%</span>
+            <button class="ctrl-btn" onclick="pdfZoomIn()">+</button>
+            <span style="color:rgba(250,247,240,0.25);padding:0 2px">|</span>
+            <button class="ctrl-btn" onclick="pdfDownload()">⬇ Télécharger</button>
+            <button class="btn-ai-toggle" id="pdfAiToggleBtn" onclick="togglePdfAIPanel()" title="Assistant IA">&#10022; Assistant IA</button>
+          </div>
+        </div>
+        <!-- TTS BAR PDF -->
+        <div class="tts-bar" id="pdfTtsBar">
+          <button class="tts-btn" id="pdfTtsPlayBtn" onclick="pdfTtsToggle()">🔊 Écouter la page</button>
+          <button class="tts-btn" onclick="pdfTtsStop()" title="Arrêter">⏹</button>
+          <span class="tts-label" id="pdfTtsLabel">Lecture audio de la page courante</span>
+          <select class="tts-voice-select" id="pdfTtsVoiceSelect" onchange="ttsSelectVoice(this.value)" title="Choisir une voix"></select>
+          <span style="font-size:12px;color:rgba(250,247,240,0.4);margin-right:2px">Vitesse :</span>
+          <button class="tts-speed" id="pdfSpeed075" onclick="pdfTtsChangeSpeed(0.75,this)">0.75×</button>
+          <button class="tts-speed active" id="pdfSpeed1" onclick="pdfTtsChangeSpeed(1,this)">1×</button>
+          <button class="tts-speed" id="pdfSpeed125" onclick="pdfTtsChangeSpeed(1.25,this)">1.25×</button>
+          <button class="tts-speed" id="pdfSpeed15" onclick="pdfTtsChangeSpeed(1.5,this)">1.5×</button>
+        </div>
+        <div class="pdf-progress"><div class="pdf-progress-bar" id="pdfProgressBar"></div></div>
+        <!-- PDF canvas + panneau IA côte à côte -->
+        <div class="reader-with-ai" style="overflow:hidden">
+          <div style="flex:1;display:flex;flex-direction:column;overflow:hidden">
+            <div class="pdf-loading" id="pdfLoadingDiv">
+              <div class="spinner" style="width:32px;height:32px"></div>
+              Chargement du PDF…
+            </div>
+            <div class="pdf-canvas-wrap" id="pdfCanvasWrap" style="display:none"></div>
+          </div>
+          <!-- PANNEAU ASSISTANT IA PDF -->
+          <div class="ai-panel hidden" id="pdfAiPanel">
+            <div class="ai-panel-head">
+              <span style="font-size:18px">&#10022;</span>
+              <div class="ai-panel-title">Assistant IA — PDF</div>
+              <button class="ai-panel-close" onclick="togglePdfAIPanel()">✕</button>
+            </div>
+            <div class="ai-messages" id="pdfAiMessages">
+              <div class="ai-msg assistant">Bonjour ! Je peux analyser le contenu de votre PDF page par page. Posez-moi une question sur la page en cours, demandez un résumé, ou explorez le texte avec les boutons ci-dessous.</div>
+            </div>
+            <div class="ai-quick-btns">
+              <div class="ai-quick-label">Actions rapides</div>
+              <div class="ai-quick-row">
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Résume le contenu de cette page en 3-4 phrases.')">📝 Résumer la page</button>
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Quels sont les points clés ou idées principales de cette page ?')">💡 Points clés</button>
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Explique les termes techniques ou difficiles présents sur cette page.')">🔍 Termes difficiles</button>
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Fais une liste des informations importantes de cette page.')">📋 Liste des infos</button>
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Quel est le contexte général de ce document d\'après cette page ?')">📚 Contexte</button>
+                <button class="ai-quick-btn" onclick="pdfAiQuick('Y a-t-il des questions importantes soulevées par ce contenu ?')">❓ Questions</button>
+              </div>
+            </div>
+            <div class="ai-input-row">
+              <textarea class="ai-input" id="pdfAiInput" placeholder="Posez une question sur cette page…" rows="1" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();pdfAiSend();}"></textarea>
+              <button class="ai-send-btn" id="pdfAiSendBtn" onclick="pdfAiSend()">&#10148;</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /content -->
+  </div><!-- /main -->
+</div><!-- /app -->
+
+<!-- UPLOAD MODAL -->
+<div class="upload-overlay" id="uploadOverlay">
+  <div class="upload-modal">
+    <h2>Importer un livre PDF</h2>
+    <p>Glissez-déposez votre fichier ou cliquez pour le sélectionner</p>
+    <label class="drop-zone" id="dropZone">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14.5 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V7.5L14.5 2z"/><polyline points="14,2 14,8 20,8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="12" y2="12"/><line x1="15" y1="15" x2="12" y2="12"/></svg>
+      <p><strong>Cliquez ou glissez un PDF ici</strong></p>
+      <p style="font-size:12px;margin-top:6px;opacity:.65">Format PDF uniquement · Taille illimitée</p>
+      <input type="file" accept=".pdf" id="fileInput" onchange="handleFile(event)">
+    </label>
+    <div class="modal-acts">
+      <button class="btn-cancel" onclick="closeUpload()">Annuler</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL CLÉ API -->
+<div class="apikey-overlay" id="apikeyOverlay">
+  <div class="apikey-modal">
+    <h2>🔑 Clé API — Assistant IA</h2>
+    <p>L'assistant IA utilise Claude d'Anthropic. Entrez votre clé API pour activer les fonctions de résumé, d'analyse et de questions sur vos textes.<br>
+    Votre clé est <strong>sauvegardée uniquement dans votre navigateur</strong> (localStorage) et n'est jamais envoyée ailleurs.</p>
+    <div class="apikey-info-box">
+      <strong>Comment obtenir une clé gratuite ?</strong><br>
+      1. Allez sur <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a><br>
+      2. Créez un compte gratuit<br>
+      3. Allez dans <em>API Keys</em> → <em>Create Key</em><br>
+      4. Copiez la clé (commence par <code>sk-ant-</code>) et collez-la ici
+    </div>
+    <div class="apikey-input-wrap">
+      <input type="password" class="apikey-input" id="apikeyInput" placeholder="sk-ant-api03-…" autocomplete="off" spellcheck="false">
+      <button class="apikey-eye" onclick="toggleApikeyVisibility()" id="apikeyEyeBtn" title="Afficher/masquer">👁</button>
+    </div>
+    <div class="apikey-status-msg info" id="apikeyStatusMsg">Aucune clé configurée</div>
+    <div class="apikey-actions">
+      <button class="btn-cancel" onclick="closeApiKeyModal()">Annuler</button>
+      <button class="btn-apikey-clear" onclick="clearApiKey()" id="btnClearKey" style="display:none">🗑 Supprimer</button>
+      <button class="btn-apikey-save" onclick="saveApiKey()">✓ Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<!-- PDF.js -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const _isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+pdfjsLib.GlobalWorkerOptions.workerSrc = _isIOS ? '' : 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+// ============================================================
+//  NIGHT MODE
+// ============================================================
+function toggleNightMode(){
+  const night = document.body.classList.toggle('night-mode');
+  document.getElementById('themeBtn').textContent = night ? '☀️ Jour' : '🌙 Nuit';
+  localStorage.setItem('nightMode', night ? '1' : '0');
+}
+if(localStorage.getItem('nightMode')==='1'){
+  document.body.classList.add('night-mode');
+  document.getElementById('themeBtn').textContent = '☀️ Jour';
+}
+
+// ============================================================
+//  FAVORITES
+// ============================================================
+let favorites = JSON.parse(localStorage.getItem('favorites')||'[]');
+
+function saveFavorites(){ localStorage.setItem('favorites', JSON.stringify(favorites)); }
+
+function toggleFavorite(id){
+  if(!id) return;
+  const idx = favorites.indexOf(id);
+  if(idx===-1){ favorites.push(id); showToast('⭐ Ajouté aux favoris !'); }
+  else { favorites.splice(idx,1); showToast('💔 Retiré des favoris'); }
+  saveFavorites();
+  updateFavBtn(id);
+  renderFavoritesView();
+}
+
+function updateFavBtn(id){
+  const btn = document.getElementById('readerFavBtn');
+  if(btn) btn.classList.toggle('active', favorites.includes(id));
+}
+
+function renderFavoritesView(){
+  const grid = document.getElementById('favGrid');
+  const empty = document.getElementById('favEmpty');
+  const favBooks = classics.filter(b => favorites.includes(b.id));
+  if(!favBooks.length){
+    grid.innerHTML='';
+    empty.style.display='';
+  } else {
+    empty.style.display='none';
+    grid.innerHTML = favBooks.map(b=>`
+      <div class="book-card" onclick="openClassic('${b.id}')">
+        <div class="bc-cover" style="background:linear-gradient(150deg,${b.color},${darken(b.color)})">${b.emoji}</div>
+        <div class="bc-title">${b.title}</div>
+        <div class="bc-author">${b.author}</div>
+        <span class="bc-badge badge-fav">Favori ⭐</span>
+        <div style="margin-top:4px"><span class="prog-badge">${getProgressLabel(b.id)}</span></div>
+      </div>`).join('');
+  }
+}
+
+// ============================================================
+//  READING PROGRESS
+// ============================================================
+function saveProgress(id, page){
+  const p = JSON.parse(localStorage.getItem('progress')||'{}');
+  p[id] = page;
+  localStorage.setItem('progress', JSON.stringify(p));
+}
+
+function getProgress(id){
+  const p = JSON.parse(localStorage.getItem('progress')||'{}');
+  return p[id] || 0;
+}
+
+function getProgressLabel(id){
+  const book = classics.find(b=>b.id===id);
+  if(!book) return '';
+  const pg = getProgress(id);
+  const total = book.pages.length;
+  if(pg===0) return 'Non commencé';
+  if(pg>=total-1) return '✅ Terminé';
+  return `Page ${pg+1}/${total}`;
+}
+
+// ============================================================
+//  CLÉ API
+// ============================================================
+let anthropicApiKey = localStorage.getItem('anthropicApiKey') || '';
+
+function getApiKey(){ return localStorage.getItem('anthropicApiKey') || ''; }
+
+function updateApiKeyBtn(){
+  const btn = document.getElementById('apiKeyBtn');
+  const status = document.getElementById('apiKeyStatus');
+  if(!btn || !status) return;
+  const key = getApiKey();
+  if(key){
+    btn.classList.add('configured');
+    status.textContent = '✓ IA activée';
+  } else {
+    btn.classList.remove('configured');
+    status.textContent = 'Clé API';
+  }
+}
+
+function openApiKeyModal(){
+  const key = getApiKey();
+  const input = document.getElementById('apikeyInput');
+  const msg = document.getElementById('apikeyStatusMsg');
+  const btnClear = document.getElementById('btnClearKey');
+  input.value = key || '';
+  input.type = 'password';
+  document.getElementById('apikeyEyeBtn').textContent = '👁';
+  if(key){
+    msg.textContent = '✓ Clé configurée — l\'assistant IA est actif';
+    msg.className = 'apikey-status-msg ok';
+    btnClear.style.display = '';
+  } else {
+    msg.textContent = 'Aucune clé configurée';
+    msg.className = 'apikey-status-msg info';
+    btnClear.style.display = 'none';
+  }
+  document.getElementById('apikeyOverlay').classList.add('open');
+  setTimeout(()=>input.focus(), 100);
+}
+
+function closeApiKeyModal(){
+  document.getElementById('apikeyOverlay').classList.remove('open');
+}
+
+function toggleApikeyVisibility(){
+  const input = document.getElementById('apikeyInput');
+  const btn = document.getElementById('apikeyEyeBtn');
+  if(input.type === 'password'){ input.type = 'text'; btn.textContent = '🙈'; }
+  else { input.type = 'password'; btn.textContent = '👁'; }
+}
+
+function saveApiKey(){
+  const val = document.getElementById('apikeyInput').value.trim();
+  const msg = document.getElementById('apikeyStatusMsg');
+  if(!val){
+    msg.textContent = '⚠️ Veuillez entrer une clé API';
+    msg.className = 'apikey-status-msg err';
+    return;
+  }
+  if(!val.startsWith('sk-ant-') && !val.startsWith('sk-')){
+    msg.textContent = '⚠️ La clé doit commencer par sk-ant-…';
+    msg.className = 'apikey-status-msg err';
+    return;
+  }
+  localStorage.setItem('anthropicApiKey', val);
+  msg.textContent = '✓ Clé enregistrée avec succès !';
+  msg.className = 'apikey-status-msg ok';
+  document.getElementById('btnClearKey').style.display = '';
+  updateApiKeyBtn();
+  showToast('✓ Clé API enregistrée — assistant IA activé !');
+  setTimeout(closeApiKeyModal, 1200);
+}
+
+function clearApiKey(){
+  localStorage.removeItem('anthropicApiKey');
+  document.getElementById('apikeyInput').value = '';
+  const msg = document.getElementById('apikeyStatusMsg');
+  msg.textContent = 'Clé supprimée';
+  msg.className = 'apikey-status-msg info';
+  document.getElementById('btnClearKey').style.display = 'none';
+  updateApiKeyBtn();
+  showToast('Clé API supprimée');
+}
+
+// Fermer le modal en cliquant dehors
+document.getElementById('apikeyOverlay').addEventListener('click', e=>{
+  if(e.target === e.currentTarget) closeApiKeyModal();
+});
+// Raccourci Entrée pour sauvegarder
+document.getElementById('apikeyInput').addEventListener('keydown', e=>{
+  if(e.key === 'Enter') saveApiKey();
+});
+
+// Fonction utilitaire pour les appels API avec vérification de clé
+function apiFetch(body){
+  const key = getApiKey();
+  if(!key){
+    return Promise.reject(new Error('NO_KEY'));
+  }
+  return fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify(body)
+  });
+}
+
+// Init
+updateApiKeyBtn();
+// ============================================================
+let ttsUtterance = null;
+let ttsPlaying = false;
+let ttsSpeed = 1.0;
+let ttsSelectedVoice = null;
+let ttsWordSpans = [];
+let ttsCurrentWordIdx = -1;
+
+// Priorité de voix : on cherche les voix "neural" / "enhanced" / "premium" en français
+function ttsGetBestVoice(){
+  if(ttsSelectedVoice) return ttsSelectedVoice;
+  const voices = speechSynthesis.getVoices();
+  const fr = voices.filter(v=>v.lang.startsWith('fr'));
+  // Priorité : voix "natural" ou "enhanced" ou "premium" (Google/Apple Neural)
+  const premium = fr.find(v=>/neural|enhanced|premium|natural/i.test(v.name));
+  const google = fr.find(v=>/google/i.test(v.name));
+  return premium || google || fr[0] || voices[0] || null;
+}
+
+function ttsPopulateVoiceSelect(){
+  const sel = document.getElementById('ttsVoiceSelect');
+  if(!sel) return;
+  const voices = speechSynthesis.getVoices();
+  const fr = voices.filter(v=>v.lang.startsWith('fr'));
+  if(!fr.length){ sel.style.display='none'; return; }
+  sel.innerHTML = '';
+  // Trier : premium d'abord
+  const sorted = [...fr].sort((a,b)=>{
+    const aP = /neural|enhanced|premium|natural|google/i.test(a.name)?0:1;
+    const bP = /neural|enhanced|premium|natural|google/i.test(b.name)?0:1;
+    return aP-bP;
+  });
+  sorted.forEach((v,i)=>{
+    const opt = document.createElement('option');
+    const badge = /neural|enhanced|premium|natural/i.test(v.name)?'★ ':'';
+    opt.value = v.name;
+    opt.textContent = badge + v.name.replace(/Microsoft |Google |Apple /g,'').substring(0,26);
+    if(i===0) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  // Sélectionner la meilleure par défaut
+  ttsSelectedVoice = sorted[0] || null;
+  sel.style.display = fr.length>1 ? '' : 'none';
+}
+
+function ttsSelectVoice(name){
+  const voices = speechSynthesis.getVoices();
+  ttsSelectedVoice = voices.find(v=>v.name===name) || null;
+  if(ttsPlaying){ ttsStop(); ttsPlay(); }
+}
+
+// Prépare le contenu en wrappant chaque mot dans un <span>
+function ttsPrepareSpans(){
+  const el = document.getElementById('pContent');
+  if(!el) return '';
+  // Remplacer chaque mot par un span, en préservant le HTML
+  const html = el.innerHTML;
+  let wordIdx = 0;
+  const newHtml = html.replace(/(<[^>]+>)|([^\s<>]+)/g,(match, tag, word)=>{
+    if(tag) return tag;
+    const span = `<span class="tts-word" data-wi="${wordIdx}">${word}</span>`;
+    wordIdx++;
+    return span;
+  });
+  el.innerHTML = newHtml;
+  ttsWordSpans = Array.from(el.querySelectorAll('.tts-word'));
+  return ttsWordSpans.map(s=>s.textContent).join(' ');
+}
+
+function ttsClearHighlight(){
+  if(ttsCurrentWordIdx>=0 && ttsWordSpans[ttsCurrentWordIdx]){
+    ttsWordSpans[ttsCurrentWordIdx].classList.remove('highlighted');
+  }
+  ttsCurrentWordIdx = -1;
+}
+
+function ttsGetText(){
+  const el = document.getElementById('pContent');
+  return el ? el.innerText.replace(/\s+/g,' ').trim() : '';
+}
+
+function ttsToggle(){
+  if(ttsPlaying){ ttsPause(); } else { ttsPlay(); }
+}
+
+// Prépare le texte pour une lecture naturelle avec respect des pauses
+function ttsPrepareNaturalText(raw) {
+  return raw
+    .replace(/…/g, '... ')
+    // Pause longue après point, !, ?
+    .replace(/([.!?])(\s*)/g, '$1  ')
+    // Pause après ;  :
+    .replace(/([;:])(\s*)/g, '$1  ')
+    // Pause courte après virgule
+    .replace(/,(\s*)/g, ',  ')
+    .replace(/ {3,}/g, '  ')
+    .trim();
+}
+
+function ttsPlay(){
+  if(!('speechSynthesis' in window)){ showToast('⚠️ Votre navigateur ne supporte pas la lecture audio'); return; }
+  speechSynthesis.cancel();
+  // Préparer les spans pour le surlignage
+  const rawText = ttsPrepareSpans();
+  if(!rawText){ showToast('⚠️ Aucun texte à lire'); return; }
+  // Texte naturalisé pour la synthèse (les espans gardent le texte original)
+  const text = ttsPrepareNaturalText(rawText);
+  ttsUtterance = new SpeechSynthesisUtterance(text);
+  ttsUtterance.lang = 'fr-FR';
+  ttsUtterance.rate  = ttsSpeed * 0.88;  // légèrement plus lent = plus naturel
+  ttsUtterance.pitch = 1.0;              // neutre pour éviter le côté robot
+  ttsUtterance.volume = 1.0;
+  const voice = ttsGetBestVoice();
+  if(voice) ttsUtterance.voice = voice;
+  ttsUtterance.onstart = ()=>{ ttsPlaying=true; updateTTSBtn(); };
+  ttsUtterance.onend = ()=>{
+    ttsPlaying=false; updateTTSBtn();
+    ttsClearHighlight();
+    document.getElementById('ttsLabel').textContent='✓ Lecture terminée';
+    document.getElementById('readingBar').style.width='100%';
+    setTimeout(()=>{ document.getElementById('readingBar').style.width='0%'; },2000);
+  };
+  ttsUtterance.onerror = (e)=>{ ttsPlaying=false; updateTTSBtn(); ttsClearHighlight(); };
+  ttsUtterance.onboundary = (e)=>{
+    if(e.name==='word'){
+      // Surlignage mot par mot
+      const charIdx = e.charIndex;
+      const textSoFar = text.substring(0,charIdx);
+      const wordIdx = textSoFar.split(/\s+/).length - 1;
+      // Retirer l'ancien surlignage
+      if(ttsCurrentWordIdx>=0 && ttsWordSpans[ttsCurrentWordIdx]){
+        ttsWordSpans[ttsCurrentWordIdx].classList.remove('highlighted');
+      }
+      ttsCurrentWordIdx = wordIdx;
+      if(ttsWordSpans[wordIdx]){
+        ttsWordSpans[wordIdx].classList.add('highlighted');
+        // Scroll doux vers le mot si nécessaire
+        ttsWordSpans[wordIdx].scrollIntoView({behavior:'smooth',block:'nearest',inline:'nearest'});
+      }
+      // Barre de progression
+      const progress = Math.round((charIdx / text.length)*100);
+      document.getElementById('readingBar').style.width = progress+'%';
+      document.getElementById('ttsLabel').textContent = `🎵 ${progress}%`;
+    }
+  };
+  speechSynthesis.speak(ttsUtterance);
+}
+
+function ttsPause(){
+  if(speechSynthesis.speaking){
+    if(speechSynthesis.paused){ speechSynthesis.resume(); ttsPlaying=true; }
+    else { speechSynthesis.pause(); ttsPlaying=false; }
+    updateTTSBtn();
+  }
+}
+
+function ttsStop(){
+  speechSynthesis.cancel();
+  ttsPlaying=false;
+  ttsClearHighlight();
+  updateTTSBtn();
+  document.getElementById('ttsLabel').textContent='Lecture audio de la page';
+  document.getElementById('readingBar').style.width='0%';
+  // Restaurer le HTML original (supprimer les spans)
+  const el = document.getElementById('pContent');
+  if(el && ttsWordSpans.length){
+    ttsWordSpans.forEach(span=>{
+      if(span.parentNode){ span.parentNode.replaceChild(document.createTextNode(span.textContent), span); }
+    });
+    ttsWordSpans=[];
+  }
+}
+
+function updateTTSBtn(){
+  const btn = document.getElementById('ttsPlayBtn');
+  if(!btn) return;
+  if(ttsPlaying){ btn.innerHTML='⏸ Pause'; btn.classList.add('playing'); }
+  else { btn.innerHTML='🔊 Écouter'; btn.classList.remove('playing'); }
+}
+
+function ttsChangeSpeed(s, btn){
+  ttsSpeed = s;
+  document.querySelectorAll('.tts-speed').forEach(b=>b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  if(ttsPlaying){ ttsStop(); setTimeout(()=>ttsPlay(),100); }
+  showToast(`Vitesse : ${s}×`);
+}
+
+// Recharger les voix (Chrome les charge en asynchrone)
+if('speechSynthesis' in window){
+  speechSynthesis.onvoiceschanged = ()=>{ ttsSelectedVoice=null; ttsPopulateVoiceSelect(); setTimeout(pdfTtsUpdateVoiceSelect,100); };
+  // Tentative immédiate (Firefox charge en sync)
+  setTimeout(()=>{ ttsPopulateVoiceSelect(); setTimeout(pdfTtsUpdateVoiceSelect,200); }, 300);
+}
+
+// ============================================================
+//  ASSISTANT IA
+// ============================================================
+let aiPanelOpen = false;
+let aiConversation = [];
+let aiIsThinking = false;
+
+function toggleAIPanel(){
+  aiPanelOpen = !aiPanelOpen;
+  const panel = document.getElementById('aiPanel');
+  const btn = document.getElementById('aiToggleBtn');
+  panel.classList.toggle('hidden', !aiPanelOpen);
+  btn.classList.toggle('active', aiPanelOpen);
+}
+
+function getCurrentPassageText(){
+  const title = document.getElementById('rTitle').textContent;
+  const author = document.getElementById('rAuthor').textContent;
+  const chapter = document.getElementById('pChapter').textContent;
+  const chTitle = document.getElementById('pTitle').textContent;
+  const content = document.getElementById('pContent').innerText.replace(/\s+/g,' ').trim().substring(0,2000);
+  return `Livre : "${title}" de ${author}\nChapitre : ${chapter} — ${chTitle}\n\nExtrait :\n${content}`;
+}
+
+function aiAddMessage(role, text){
+  const div = document.createElement('div');
+  div.className = `ai-msg ${role}`;
+  div.textContent = text;
+  const container = document.getElementById('aiMessages');
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+  return div;
+}
+
+function aiQuick(prompt){
+  document.getElementById('aiInput').value = prompt;
+  aiSend();
+}
+
+async function aiSend(){
+  if(aiIsThinking) return;
+  const input = document.getElementById('aiInput');
+  const userMsg = input.value.trim();
+  if(!userMsg) return;
+  input.value = '';
+  aiIsThinking = true;
+  document.getElementById('aiSendBtn').disabled = true;
+
+  // Ajouter le message utilisateur
+  aiAddMessage('user', userMsg);
+
+  // Message "en train de réfléchir"
+  const thinkingDiv = aiAddMessage('thinking', '✦ En train de lire le passage et de réfléchir…');
+
+  // Construire la conversation avec contexte du passage
+  const passage = getCurrentPassageText();
+  const systemPrompt = `Tu es un assistant littéraire cultivé et bienveillant. Tu aides le lecteur à mieux comprendre les textes classiques qu'il lit. Réponds toujours en français, de façon claire, précise et accessible. Tes réponses sont concises (3-6 phrases maximum sauf si une explication longue est vraiment nécessaire). Voici le passage en cours de lecture :\n\n${passage}`;
+
+  const messages = [
+    ...aiConversation,
+    { role: 'user', content: userMsg }
+  ];
+
+  try {
+    const response = await apiFetch({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1000,
+      system: systemPrompt,
+      messages: messages
+    });
+    const data = await response.json();
+    const reply = data.content && data.content[0] ? data.content[0].text : "Désolé, je n'ai pas pu répondre.";
+
+    // Supprimer le message "thinking"
+    thinkingDiv.remove();
+
+    // Ajouter la réponse
+    aiAddMessage('assistant', reply);
+
+    // Sauvegarder dans la conversation
+    aiConversation.push({ role:'user', content: userMsg });
+    aiConversation.push({ role:'assistant', content: reply });
+
+    // Limiter l'historique à 10 échanges
+    if(aiConversation.length > 20) aiConversation = aiConversation.slice(-20);
+
+  } catch(err) {
+    thinkingDiv.remove();
+    if(err.message === 'NO_KEY'){
+      aiAddMessage('assistant', '🔑 Aucune clé API configurée. Cliquez sur « Clé API » dans la barre du haut pour en ajouter une.');
+      openApiKeyModal();
+    } else {
+      aiAddMessage('assistant', '⚠️ Erreur de connexion. Vérifiez votre connexion internet ou votre clé API.');
+    }
+  }
+
+  aiIsThinking = false;
+  document.getElementById('aiSendBtn').disabled = false;
+  input.focus();
+}
+
+// ============================================================
+//  DOWNLOAD (sources libres de droits)
+// ============================================================
+let currentSource = 'gutenberg';
+
+function setSource(src, el){
+  currentSource = src;
+  document.querySelectorAll('.source-chip').forEach(c=>c.classList.remove('active'));
+  el.classList.add('active');
+  const input = document.getElementById('dlSearchInput').value.trim();
+  if(input) doDownloadSearch();
+}
+
+async function doDownloadSearch(){
+  const q = document.getElementById('dlSearchInput').value.trim();
+  if(!q){ showToast('⚠️ Entrez un titre ou un auteur'); return; }
+  const lang = document.getElementById('dlLang').value;
+  const res = document.getElementById('dlResults');
+  res.innerHTML='<div class="dl-loading"><div class="spinner"></div><br>Recherche en cours…</div>';
+  try {
+    if(currentSource==='gutenberg') await searchGutenberg(q, lang, res);
+    else if(currentSource==='openlibrary') await searchOpenLibrary(q, lang, res);
+    else if(currentSource==='standardebooks') await searchStandardEbooks(q, res);
+    else if(currentSource==='feedbooks') await searchFeedbooks(q, res);
+  } catch(e){
+    res.innerHTML=`<div class="dl-empty">❌ Erreur de recherche. Vérifiez votre connexion.<br><small style="opacity:.6">${e.message}</small></div>`;
+  }
+}
+
+async function searchGutenberg(q, lang, container){
+  const langParam = lang==='all' ? '' : `&languages=${lang}`;
+  const url = `https://gutendex.com/books/?search=${encodeURIComponent(q)}${langParam}`;
+  const resp = await fetch(url);
+  const data = await resp.json();
+  if(!data.results||!data.results.length){
+    container.innerHTML='<div class="dl-empty">Aucun résultat sur Project Gutenberg pour cette recherche.</div>'; return;
+  }
+  container.innerHTML = data.results.slice(0,12).map(book=>{
+    const title = book.title;
+    const author = book.authors.map(a=>a.name).join(', ') || 'Auteur inconnu';
+    const id = book.id;
+    const pdfUrl = book.formats['application/pdf'] || '';
+    const epubUrl = book.formats['application/epub+zip'] || '';
+    const htmlUrl = book.formats['text/html'] || `https://www.gutenberg.org/ebooks/${id}.html.utf8`;
+    return `<div class="dl-item">
+      <div class="dl-item-cover">📖</div>
+      <div class="dl-item-info">
+        <div class="dl-item-title">${title}</div>
+        <div class="dl-item-author">${author}</div>
+        <div class="dl-item-source">📖 Project Gutenberg · #${id}</div>
+      </div>
+      <div class="dl-item-acts">
+        <button class="btn-dl-small btn-dl-read" onclick="window.open('${htmlUrl}','_blank')">🌐 Lire en ligne</button>
+        ${pdfUrl?`<button class="btn-dl-small btn-dl-get" onclick="window.open('${pdfUrl}','_blank')">⬇ PDF</button>`:''}
+        ${epubUrl?`<button class="btn-dl-small btn-dl-get" onclick="window.open('${epubUrl}','_blank')">⬇ EPUB</button>`:''}
+        <button class="btn-dl-small btn-dl-get" onclick="window.open('https://www.gutenberg.org/ebooks/${id}','_blank')">📄 Page livre</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function searchOpenLibrary(q, lang, container){
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=10&fields=key,title,author_name,cover_i,first_publish_year,ia`;
+  const resp = await fetch(url);
+  const data = await resp.json();
+  if(!data.docs||!data.docs.length){
+    container.innerHTML='<div class="dl-empty">Aucun résultat sur Open Library.</div>'; return;
+  }
+  container.innerHTML = data.docs.slice(0,10).map(book=>{
+    const title = book.title || 'Titre inconnu';
+    const author = (book.author_name||[]).join(', ') || 'Auteur inconnu';
+    const key = book.key;
+    const ia = (book.ia||[])[0];
+    const readUrl = ia ? `https://archive.org/details/${ia}` : `https://openlibrary.org${key}`;
+    const cover = book.cover_i ? `https://covers.openlibrary.org/b/id/${book.cover_i}-S.jpg` : null;
+    return `<div class="dl-item">
+      <div class="dl-item-cover">${cover?`<img src="${cover}" style="width:100%;height:100%;object-fit:cover;border-radius:3px">`:'📚'}</div>
+      <div class="dl-item-info">
+        <div class="dl-item-title">${title}</div>
+        <div class="dl-item-author">${author}${book.first_publish_year?' · '+book.first_publish_year:''}</div>
+        <div class="dl-item-source">🏛 Open Library / Internet Archive</div>
+      </div>
+      <div class="dl-item-acts">
+        <button class="btn-dl-small btn-dl-read" onclick="window.open('${readUrl}','_blank')">🌐 Lire / Télécharger</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function searchStandardEbooks(q, container){
+  container.innerHTML=`<div class="dl-empty">
+    <p style="margin-bottom:12px">Standard Ebooks ne dispose pas d'une API de recherche directe.</p>
+    <a href="https://standardebooks.org/ebooks?q=${encodeURIComponent(q)}" target="_blank" 
+       style="background:var(--gold);color:var(--ink);padding:8px 18px;border-radius:7px;text-decoration:none;font-weight:600;font-family:'Crimson Pro',serif">
+      🔍 Rechercher "${q}" sur Standard Ebooks
+    </a>
+    <p style="margin-top:12px;font-size:12px;opacity:.7">Standard Ebooks propose des éditions soignées et gratuites de classiques du domaine public.</p>
+  </div>`;
+}
+
+async function searchFeedbooks(q, container){
+  container.innerHTML=`<div class="dl-empty">
+    <p style="margin-bottom:12px">Feedbooks propose des milliers de livres gratuits en EPUB et PDF.</p>
+    <a href="https://www.feedbooks.com/search?query=${encodeURIComponent(q)}" target="_blank"
+       style="background:var(--gold);color:var(--ink);padding:8px 18px;border-radius:7px;text-decoration:none;font-weight:600;font-family:'Crimson Pro',serif">
+      🔍 Rechercher "${q}" sur Feedbooks
+    </a>
+    <p style="margin-top:12px;font-size:12px;opacity:.7">Feedbooks distribue des classiques du domaine public en EPUB optimisé pour liseuses.</p>
+  </div>`;
+}
+
+function initDownloadSuggestions(){
+  const suggestions = [
+    {title:'Victor Hugo', emoji:'⚖️', hint:'Les Misérables, Notre-Dame de Paris…'},
+    {title:'Jules Verne', emoji:'🚀', hint:'Voyage au centre de la Terre, 20 000 lieues…'},
+    {title:'Alexandre Dumas', emoji:'⚔️', hint:'Les Trois Mousquetaires, Le Comte de Monte-Cristo…'},
+    {title:'Gustave Flaubert', emoji:'💌', hint:'Madame Bovary, L\'Éducation sentimentale…'},
+    {title:'Émile Zola', emoji:'🏭', hint:'Germinal, Nana, L\'Assommoir…'},
+    {title:'Guy de Maupassant', emoji:'🖊️', hint:'Boule de Suif, Bel-Ami…'},
+    {title:'Honoré de Balzac', emoji:'🏛', hint:'La Comédie humaine, Père Goriot…'},
+    {title:'Voltaire', emoji:'💡', hint:'Candide, Zadig…'},
+    {title:'Charles Dickens', emoji:'🎩', hint:'Oliver Twist, Un conte de deux villes…'},
+    {title:'Jane Austen', emoji:'🌹', hint:'Orgueil et Préjugés, Raison et Sentiments…'},
+  ];
+  document.getElementById('dlSuggestions').innerHTML = suggestions.map(s=>`
+    <div class="dl-item" style="cursor:pointer" onclick="document.getElementById('dlSearchInput').value='${s.title}';document.querySelector('.source-chip').click();doDownloadSearch()">
+      <div class="dl-item-cover">${s.emoji}</div>
+      <div class="dl-item-info">
+        <div class="dl-item-title">${s.title}</div>
+        <div class="dl-item-author">${s.hint}</div>
+        <div class="dl-item-source">📖 Project Gutenberg</div>
+      </div>
+      <div class="dl-item-acts">
+        <button class="btn-dl-small btn-dl-read">🔍 Rechercher</button>
+      </div>
+    </div>`).join('');
+}
+
+
+
+// ============================================================
+//  DATA — CLASSIQUES
+// ============================================================
+const classics = [
+  {
+    id:'moby', title:'Moby Dick', author:'Herman Melville',
+    gutId:2701, color:'#1a4d6e', emoji:'🐳',
+    pages:[
+      { chapter:'Chapitre I', title:'Ismaël',
+        text:`<p>Appelez-moi Ismaël. Il y a quelques années — peu importe combien exactement — n'ayant plus d'argent dans mon porte-monnaie et rien de particulier qui m'intéressât à terre, je pensai à naviguer un peu et à voir la partie liquide du monde.</p>
+<p>C'est une façon que j'ai de chasser la mélancolie et de régler ma circulation. Chaque fois que je me surprends à faire la grimace devant les boutiques de cercueils, ou à me placer derrière les cortèges funèbres que je rencontre, et surtout lorsque mon humeur s'assombrit au point que seul un vigoureux principe moral m'empêche de sortir délibérément dans la rue pour faire sauter méthodiquement les chapeaux des gens — alors je considère qu'il est grand temps de prendre la mer dès que possible.</p>
+<p>Je ne monte pas comme passager à bord d'un vaisseau, car les passagers ont le mal de mer, sont maussades et ne peuvent exercer aucune activité particulière. Je ne file pas non plus comme Commodore, ou Capitaine, ou Cuisinier. Je me glisse à bord comme simple matelot, parce que cela me procure un exercice physique et que je respire l'air pur de l'avant du navire.</p>`
+      },
+      { chapter:'Chapitre II', title:"Le sac et l'hôtel",
+        text:`<p>La ville de New Bedford m'était inconnue. Mais il me fallait débarquer là pour aller à Nantucket, là où se trouvent les vrais baleiniers indigènes. Car de ces jours, le baleinier de Nantucket est à lui seul le maître souverain de tous les océans du monde.</p>
+<p>Jadis, Nantucket ne possédait pas un seul arbre. La tradition des Narragansetts dit qu'il y avait jadis un aigle qui emportait des copeaux de bois vers cette île et qu'il l'avait ainsi boisée. Cet aigle était vraiment un type remarquable parmi ses congénères aériens.</p>
+<p>Cependant, laissons Nantucket pour l'instant. Car, comme je l'ai dit, nous sommes à New Bedford, et c'est bien là que j'eus le seul obstacle imprévu de tout mon voyage. C'était un samedi soir en décembre, et je m'aperçus que j'arrivais trop tard pour le prochain vapeur de Nantucket.</p>`
+      },
+      { chapter:'Chapitre III', title:'Le Spouter-Inn',
+        text:`<p>Entrant dans la salle principale de l'auberge, je remarquai d'abord un grand tableau d'huile et de suie accroché le long de tout un pan de mur — une série de tableaux sombres et menaçants auxquels il manquait la plupart du temps un cadre approprié.</p>
+<p>Parmi ces tableaux se trouvait une chose difforme, un chaos d'ombres et de demi-ombres, dont il était impossible de déterminer si c'était la représentation d'un naufrage, d'une éclipse de soleil ou d'une scène de l'Apocalypse. Après une longue contemplation, je concluai finalement qu'il devait s'agir d'une baleine frappant un navire de son aileron.</p>`
+      },
+    ]
+  },
+  {
+    id:'miserable', title:'Les Misérables', author:'Victor Hugo',
+    gutId:135, color:'#6e1a1a', emoji:'⚖️',
+    pages:[
+      { chapter:'Livre Premier — Fantine', title:'M. Myriel',
+        text:`<p>En 1815, M. Charles-François-Bienvenu Myriel était évêque de Digne. C'était un vieillard d'environ soixante-quinze ans ; il occupait le siège de Digne depuis 1806.</p>
+<p>Quoique ce détail ne touche en aucune manière au fond de ce que nous racontons, il peut être utile, dans un intérêt d'exactitude en toutes choses, d'indiquer ici les bruits et les propos qui avaient couru sur son compte à son arrivée dans le diocèse.</p>
+<p>Vrai ou faux, ce qu'on dit des hommes tient souvent autant de place dans leur vie et surtout dans leur destinée que ce qu'ils font. M. Myriel était fils d'un conseiller au parlement d'Aix ; noblesse de robe. On contait de lui que son père, le réservant pour hériter de sa charge, l'avait marié de fort bonne heure, à dix-huit ou vingt ans.</p>`
+      },
+      { chapter:'Livre Deuxième', title:'La Chute',
+        text:`<p>Jean Valjean avait deux frères, l'un plus âgé que lui, l'autre plus jeune. Il avait servi de père et de mère à ses frères et sœurs. Cela se passa naturellement, ainsi que les choses qui n'ont pour moteur que le devoir.</p>
+<p>Son travail avait été de bonne heure celui d'un émondeur. Il demeurait dans la Brie. Sa sœur se maria et son beau-frère mourut laissant sept enfants. Jean Valjean avait dix-neuf ans. L'aîné avait huit ans.</p>
+<p>Jean Valjean venait de perdre sa mère. Il quitta la Brie et alla chercher du travail ailleurs. Un hiver rude vint. Jean n'eut pas d'ouvrage. La famille n'eut pas de pain. Pas de pain littéralement. Sept enfants !</p>`
+      },
+    ]
+  },
+  {
+    id:'alice', title:'Alice au pays des merveilles', author:'Lewis Carroll',
+    gutId:28371, color:'#9b3db8', emoji:'🐇',
+    pages:[
+      { chapter:'Chapitre I', title:'Dans le terrier du lapin',
+        text:`<p>Alice commençait à se sentir très lasse de rester assise à côté de sa sœur sur le talus, et de n'avoir rien à faire : une ou deux fois elle avait jeté un coup d'œil sur le livre que lisait sa sœur ; mais il n'y avait ni images ni conversations dans ce livre, « et à quoi sert un livre, pensait Alice, sans images ni conversations ? »</p>
+<p>Elle se demandait (autant que la chaleur du jour lui permettait de réfléchir, car elle se sentait alourdie et stupide), si le plaisir de tresser une guirlande de pâquerettes valait la peine de se lever pour cueillir des pâquerettes, quand tout à coup un lapin blanc aux yeux roses passa en courant près d'elle.</p>
+<p>Il n'y avait rien de bien extraordinaire à cela, et Alice ne trouva même pas étrange d'entendre le lapin se dire à lui-même : « Ah ! j'aurai trop tard ! » (En y réfléchissant après, il lui sembla bien qu'elle aurait dû trouver cela extraordinaire, mais sur le moment cela lui avait paru tout naturel.)</p>`
+      },
+      { chapter:'Chapitre II', title:'La mare de larmes',
+        text:`<p>De plus en plus curieuses les choses devenaient. Alice était maintenant dans la grande salle, et elle regardait de tous côtés pour voir si elle pouvait retrouver la clé en or. Ah ! la voilà sur la table de verre, mais elle était trop grande à présent pour passer par la petite porte.</p>
+<p>La pauvre Alice se mit à pleurer, et ses larmes coulèrent en un long ruisseau qui inondait le plancher. « Tu devrais avoir honte, se dit-elle, une grande fille comme toi à pleurer de cette façon ! Arrête tout de suite, je te l'ordonne ! »</p>`
+      },
+    ]
+  },
+  {
+    id:'gatsby', title:'Gatsby le Magnifique', author:'F. Scott Fitzgerald',
+    gutId:64317, color:'#c8922a', emoji:'✨',
+    pages:[
+      { chapter:'Chapitre I', title:'',
+        text:`<p>Dans ma jeunesse plus vulnérable, mon père m'a donné un conseil que je n'ai cessé de retourner dans ma tête depuis lors.</p>
+<p>« Chaque fois que tu auras envie de critiquer quelqu'un, dit-il, souviens-toi que tout le monde n'a pas eu les avantages dont tu as joui. »</p>
+<p>Il n'a jamais rien dit de plus et nous avons toujours été inhabituellement réservés l'un envers l'autre, mais je comprends qu'il avait voulu dire beaucoup plus. En conséquence, je suis enclin à me retenir de tout jugement, habitude qui m'a valu d'étranges caractères, mais aussi nombre d'hommes curieux et quelques hommes fort ennuyeux.</p>
+<p>Quand je revins de l'Est, l'automne dernier, j'avais envie que le monde fût uniformément en tenue de soirée et de gardes-à-vous pour toujours ; je ne voulais plus de promenades privilégiées dans les jardins éclairés de l'âme humaine.</p>`
+      },
+    ]
+  },
+  {
+    id:'crime', title:'Crime et Châtiment', author:'Dostoïevski',
+    gutId:2554, color:'#4a3080', emoji:'🔪',
+    pages:[
+      { chapter:'Première Partie', title:'Chapitre I',
+        text:`<p>Par une soirée très chaude, au début du mois de juillet, un jeune homme sortit de sa chambre à louer, au fond de la ruelle S., descendit dans la rue et marcha lentement, d'un air indécis, vers le pont K.</p>
+<p>Il avait heureusement évité de rencontrer sa logeuse dans l'escalier. Sa chambre se trouvait sous les combles d'une haute maison à cinq étages, et il était plutôt un garde-robe qu'une chambre à coucher. Sa logeuse, chez qui il prenait ses repas, habitait un appartement dans un escalier voisin, de sorte que chaque fois qu'il sortait, il était forcé de passer devant la cuisine, dont la porte était presque toujours ouverte sur l'escalier.</p>
+<p>Et chaque fois qu'il passait, le jeune homme éprouvait une sensation maladive de dégoût, dont il avait honte, et qui le faisait froncer les sourcils. Il était criblé de dettes vis-à-vis de sa logeuse, et redoutait de la rencontrer.</p>`
+      },
+      { chapter:'Première Partie', title:'Chapitre II',
+        text:`<p>Le lendemain matin, quand Raskolnikov se réveilla après un long sommeil agité, il était neuf heures et demie passées. Il s'assit tout d'abord, regardant autour de lui comme s'il ne comprenait pas où il était.</p>
+<p>La chambre était si basse de plafond et si étroite qu'on s'y sentait oppressé. Raskolnikov examinait le papier jauni des murs avec une sorte d'attention machinale ; il avait l'air de vouloir déchiffrer les dessins qui s'y trouvaient.</p>`
+      },
+    ]
+  },
+];
+
+const searchData = classics.map(b=>({...b, desc: getDesc(b.id)}));
+
+function getDesc(id){
+  const d={
+    moby:"L'épique chasse à la baleine blanche, chef-d'œuvre de la littérature américaine.",
+    miserable:"Le roman monumental de Jean Valjean, symbole de la condition humaine au XIXe siècle.",
+    alice:"L'aventure fantastique et poétique d'une petite fille dans un monde impossible.",
+    gatsby:"Le rêve américain et sa cruelle désillusion dans le New York des années folles.",
+    crime:"Un étudiant pauvre commet un meurtre et lutte contre sa propre conscience.",
+  };
+  return d[id]||'';
+}
+
+// ============================================================
+//  STATE
+// ============================================================
+let myPDFs = [];
+let fbProgress = {}; // Cache des progressions Firebase : { [id]: {page, totalPages, pct, status} }
+let currentPdfId = null; // id du PDF actuellement ouvert dans le reader
+let currentClassicId = null;
+let currentPage = 0;
+let previousView = 'home';
+
+let pdfDoc = null;
+let pdfCurrentPage = 1;
+let pdfZoom = 1.3;
+let pdfFileObj = null;
+let pdfFileName = '';
+let pdfObjectURL = null;
+
+// ============================================================
+//  INIT
+// ============================================================
+function darken(hex){
+  const n=parseInt(hex.slice(1),16);
+  const r=Math.max(0,((n>>16)&255)-50),g=Math.max(0,((n>>8)&255)-50),b=Math.max(0,(n&255)-50);
+  return '#'+[r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+
+async function initHome(){
+  // Charger les progressions Firebase d'abord
+  setFbStatus('syncing');
+  try {
+    fbProgress = await fbLoadAllProgress();
+    // Charger les PDFs sauvegardés dans Firebase (métadonnées seulement - pas le fichier)
+    const savedBooks = await fbLoadAllBooks();
+    savedBooks.forEach(book => {
+      // On restaure les métadonnées dans myPDFs (sans le fichier — il faudra le ré-importer)
+      if(!myPDFs.find(p=>p.id===book.id)){
+        const entry = { id: book.id, title: book.title, color: book.color||'#4a6741', emoji: book.emoji||'📄', file: null };
+        myPDFs.push(entry);
+      }
+    });
+    setFbStatus('synced');
+  } catch(e) { setFbStatus('error'); }
+
+  const grid=document.getElementById('homeGrid');
+  grid.innerHTML = classics.map(b=>`
+    <div class="book-card" onclick="openClassic('${b.id}')">
+      <div class="bc-cover" style="background:linear-gradient(150deg,${b.color},${darken(b.color)})">${b.emoji}</div>
+      <div class="bc-title">${b.title}</div>
+      <div class="bc-author">${b.author}</div>
+      <span class="bc-badge badge-free">Gratuit</span>
+      <div><span class="prog-badge">${getProgressLabel(b.id)}</span></div>
+    </div>
+  `).join('')
+  + `<div class="book-card" onclick="openUpload()">
+      <div class="bc-cover" style="background:linear-gradient(150deg,#4a6741,#2a3d25);border:2px dashed rgba(255,255,255,0.22)">＋</div>
+      <div class="bc-title">Importer un PDF</div>
+      <div class="bc-author">Votre bibliothèque</div>
+      <span class="bc-badge badge-local">Local</span>
+     </div>`;
+
+  const cl=document.getElementById('classicsList');
+  cl.innerHTML=classics.map(b=>`
+    <div class="book-thumb" id="sb-${b.id}" onclick="openClassic('${b.id}')">
+      <div class="bm-cover" style="background:${b.color}">${b.emoji}</div>
+      <div class="bm-info">
+        <div class="bm-title">${b.title}</div>
+        <div class="bm-sub">${b.author}</div>
+      </div>
+    </div>
+  `).join('');
+
+  // Re-afficher les PDFs Firebase restaurés
+  myPDFs.forEach(entry => addPDFToUI(entry, true));
+
+  renderFavoritesView();
+  initDownloadSuggestions();
+}
+
+// ============================================================
+//  VIEW MANAGEMENT
+// ============================================================
+function showView(name, el){
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.getElementById('view-'+name).classList.add('active');
+  document.querySelectorAll('.sb-item').forEach(i=>i.classList.remove('active'));
+  if(el&&el.classList.contains('sb-item')) el.classList.add('active');
+}
+
+function goBack(){
+  ttsStop();
+  pdfTtsStop();
+  const el=document.getElementById('nav-'+previousView);
+  showView(previousView, el);
+}
+
+// ============================================================
+//  TEXT READER
+// ============================================================
+function openClassic(id){
+  const book=classics.find(b=>b.id===id);
+  if(!book) return;
+  previousView=getCurrentView();
+  currentClassicId=id;
+  currentPage=getProgress(id); // Reprendre là où on s'était arrêté
+  ttsStop(); // Arrêter TTS si en cours
+  aiConversation=[]; // Réinitialiser la conversation IA
+  // Réinitialiser le panneau IA
+  const aiMsgs=document.getElementById('aiMessages');
+  if(aiMsgs) aiMsgs.innerHTML='<div class="ai-msg assistant">Bonjour ! Je suis votre assistant de lecture. Je peux résumer ce passage, l\'expliquer, analyser les personnages, ou répondre à vos questions. Que souhaitez-vous ?</div>';
+  renderTextPage(book);
+  showView('reader',null);
+  updateFavBtn(id);
+}
+
+function getCurrentView(){
+  for(const n of ['home','search','library','download','favorites']){
+    if(document.getElementById('view-'+n)&&document.getElementById('view-'+n).classList.contains('active')) return n;
+  }
+  return 'home';
+}
+
+function renderTextPage(book){
+  if(!book) book=classics.find(b=>b.id===currentClassicId);
+  const pg=book.pages[currentPage];
+  document.getElementById('rTitle').textContent=book.title;
+  document.getElementById('rAuthor').textContent=book.author;
+  document.getElementById('pChapter').textContent=pg.chapter||'';
+  document.getElementById('pTitle').textContent=pg.title||'';
+  document.getElementById('pContent').innerHTML=pg.text;
+  document.getElementById('pNum').textContent=`— ${currentPage+1} —`;
+  document.getElementById('pageInd').textContent=`${currentPage+1} / ${book.pages.length}`;
+  document.getElementById('btnPrev').disabled=currentPage===0;
+  document.getElementById('btnNext').disabled=currentPage===book.pages.length-1;
+  const pct=book.pages.length>1?((currentPage/(book.pages.length-1))*100):100;
+  document.getElementById('readingBar').style.width=pct+'%';
+  document.getElementById('textCanvas').scrollTo({top:0,behavior:'smooth'});
+  // Sauvegarder la progression
+  saveProgress(currentClassicId, currentPage);
+  // Mettre à jour label TTS
+  document.getElementById('ttsLabel').textContent=`Lecture audio de la page ${currentPage+1}`;
+  ttsPlaying=false; updateTTSBtn();
+}
+
+function prevPage(){
+  const book=classics.find(b=>b.id===currentClassicId);
+  if(currentPage>0){currentPage--;ttsStop();aiConversation=[];renderTextPage(book);}
+}
+function nextPage(){
+  const book=classics.find(b=>b.id===currentClassicId);
+  if(book&&currentPage<book.pages.length-1){currentPage++;ttsStop();aiConversation=[];renderTextPage(book);}
+}
+
+function downloadClassic(){
+  const book=classics.find(b=>b.id===currentClassicId);
+  if(book) window.open('https://www.gutenberg.org/ebooks/'+book.gutId,'_blank');
+}
+
+// ============================================================
+//  PDF READER
+// ============================================================
+async function openPDFFile(file, name, id){
+  if(!id) id = 'local_'+Date.now();
+  previousView=getCurrentView();
+  pdfFileObj=file;
+  pdfFileName=name;
+  currentPdfId=id;
+  pdfZoom=1.3;
+  pdfDoc=null;
+  pdfPageTextCache={};
+  pdfTtsStop();
+  pdfAiConversation=[];
+  // Réinitialiser le panneau IA PDF
+  const pdfAiMsgs=document.getElementById('pdfAiMessages');
+  if(pdfAiMsgs) pdfAiMsgs.innerHTML='<div class="ai-msg assistant">Document chargé ! Je peux analyser chaque page de votre PDF. Utilisez les boutons rapides ou posez-moi directement une question sur le contenu.</div>';
+  // Synchroniser le sélecteur de voix
+  setTimeout(pdfTtsUpdateVoiceSelect, 500);
+
+  if(pdfObjectURL) URL.revokeObjectURL(pdfObjectURL);
+  pdfObjectURL=URL.createObjectURL(file);
+
+  showView('pdfreader',null);
+  document.getElementById('pdfTitle').textContent=name;
+  document.getElementById('pdfAuthor').textContent='Fichier PDF importé';
+  document.getElementById('pdfLoadingDiv').classList.add('show');
+  document.getElementById('pdfCanvasWrap').style.display='none';
+  document.getElementById('pdfProgressBar').style.width='0%';
+  document.getElementById('pdfPageInd').textContent='… / …';
+
+  // Récupérer la progression Firebase pour savoir où reprendre
+  let resumePage = 1;
+  const saved = fbProgress[id];
+  if(saved && saved.page > 0 && saved.status !== 'completed') {
+    resumePage = saved.page + 1; // +1 car page Firebase est 0-indexed
+  } else if(saved && saved.status === 'completed' && saved.totalPages) {
+    resumePage = 1; // livre terminé → recommencer depuis le début
+  }
+  pdfCurrentPage = resumePage;
+
+  // Sur iOS Safari : lecteur natif iframe (PDF.js non compatible)
+  if (_isIOS) { _openPDFNative(pdfObjectURL, name); return; }
+
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const task = pdfjsLib.getDocument({ data: arrayBuffer });
+    task.onProgress=p=>{
+      if(p.total) document.getElementById('pdfProgressBar').style.width=Math.round(p.loaded/p.total*100)+'%';
+    };
+    pdfDoc=await task.promise;
+    document.getElementById('pdfProgressBar').style.width='100%';
+    document.getElementById('pdfLoadingDiv').classList.remove('show');
+    document.getElementById('pdfCanvasWrap').style.display='flex';
+    await renderAllPages();
+    updatePDFControls();
+    if(resumePage > 1) {
+      setTimeout(()=>scrollToPDFPage(resumePage), 400);
+      showToast(`📖 "${name}" — reprise à la page ${resumePage}`);
+    } else {
+      showToast(`📖 "${name}" chargé — ${pdfDoc.numPages} page${pdfDoc.numPages>1?'s':''}`);
+    }
+  } catch(err){
+    // Fallback iframe si PDF.js échoue
+    console.warn('PDF.js failed:', err.message);
+    _openPDFNative(pdfObjectURL, name);
+  }
+}
+
+function _openPDFNative(objectURL, name) {
+  const loadingDiv = document.getElementById('pdfLoadingDiv');
+  const canvasWrap = document.getElementById('pdfCanvasWrap');
+  canvasWrap.style.display = 'none';
+  let wrap = document.getElementById('pdfIframeWrap');
+  if (!wrap) {
+    wrap = document.createElement('div');
+    wrap.id = 'pdfIframeWrap';
+    canvasWrap.parentNode.insertBefore(wrap, canvasWrap);
+  }
+  wrap.style.cssText = 'flex:1;display:flex;overflow:hidden;background:#1a1209;';
+  const iframe = document.createElement('iframe');
+  iframe.src = objectURL;
+  iframe.style.cssText = 'flex:1;width:100%;height:100%;border:none;';
+  iframe.title = name;
+  wrap.innerHTML = '';
+  wrap.appendChild(iframe);
+  loadingDiv.classList.remove('show');
+  document.getElementById('pdfProgressBar').style.width = '100%';
+  showToast('📖 "' + name + '" ouvert');
+}
+
+async function renderAllPages(){
+  const wrap=document.getElementById('pdfCanvasWrap');
+  wrap.innerHTML='';
+  const total=pdfDoc.numPages;
+  for(let i=1;i<=total;i++){
+    const pw=document.createElement('div');
+    pw.className='pdf-page-wrap';
+    pw.id='pdf-page-'+i;
+    const canvas=document.createElement('canvas');
+    pw.appendChild(canvas);
+    wrap.appendChild(pw);
+    const lbl=document.createElement('div');
+    lbl.className='page-label';
+    lbl.textContent=`Page ${i} / ${total}`;
+    wrap.appendChild(lbl);
+    await renderOnePage(i,canvas);
+  }
+}
+
+async function renderOnePage(num,canvas){
+  const page=await pdfDoc.getPage(num);
+  const vp=page.getViewport({scale:pdfZoom});
+  canvas.width=vp.width;
+  canvas.height=vp.height;
+  await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+}
+
+async function reRenderAll(){
+  if(!pdfDoc) return;
+  for(let i=1;i<=pdfDoc.numPages;i++){
+    const wrap=document.getElementById('pdf-page-'+i);
+    if(wrap) await renderOnePage(i,wrap.querySelector('canvas'));
+  }
+}
+
+function updatePDFControls(){
+  if(!pdfDoc) return;
+  document.getElementById('pdfPageInd').textContent=`${pdfCurrentPage} / ${pdfDoc.numPages}`;
+  document.getElementById('pdfBtnPrev').disabled=pdfCurrentPage<=1;
+  document.getElementById('pdfBtnNext').disabled=pdfCurrentPage>=pdfDoc.numPages;
+  document.getElementById('zoomLbl').textContent=Math.round(pdfZoom*100)+'%';
+}
+
+function pdfPrevPage(){
+  if(!pdfDoc||pdfCurrentPage<=1) return;
+  pdfTtsStop();
+  pdfAiConversation=[];
+  pdfCurrentPage--;
+  scrollToPDFPage(pdfCurrentPage);
+  updatePDFControls();
+  _savePdfPageProgress(pdfCurrentPage - 1);
+}
+function pdfNextPage(){
+  if(!pdfDoc||pdfCurrentPage>=pdfDoc.numPages) return;
+  pdfTtsStop();
+  pdfAiConversation=[];
+  pdfCurrentPage++;
+  scrollToPDFPage(pdfCurrentPage);
+  updatePDFControls();
+  _savePdfPageProgress(pdfCurrentPage - 1);
+}
+
+function _savePdfPageProgress(page0) {
+  if(!currentPdfId || !pdfDoc) return;
+  const total = pdfDoc.numPages;
+  fbProgress[currentPdfId] = {
+    page: page0,
+    totalPages: total,
+    pct: Math.round((page0 / Math.max(1, total-1)) * 100),
+    status: page0 >= total-1 ? 'completed' : (page0 > 0 ? 'reading' : 'new')
+  };
+  setFbStatus('syncing');
+  fbSaveProgress(currentPdfId, page0, total).then(()=>{
+    setFbStatus('synced');
+    refreshPdfCards(currentPdfId);
+    if(page0 >= total-1) showToast('✅ Livre terminé ! Bravo !');
+  }).catch(()=>setFbStatus('error'));
+}
+function scrollToPDFPage(n){
+  const el=document.getElementById('pdf-page-'+n);
+  if(el) el.scrollIntoView({behavior:'smooth',block:'start'});
+}
+
+async function pdfZoomIn(){
+  if(pdfZoom>=3.0) return;
+  pdfZoom=Math.min(3.0,Math.round((pdfZoom+0.25)*100)/100);
+  document.getElementById('zoomLbl').textContent=Math.round(pdfZoom*100)+'%';
+  await reRenderAll();
+}
+async function pdfZoomOut(){
+  if(pdfZoom<=0.5) return;
+  pdfZoom=Math.max(0.5,Math.round((pdfZoom-0.25)*100)/100);
+  document.getElementById('zoomLbl').textContent=Math.round(pdfZoom*100)+'%';
+  await reRenderAll();
+}
+
+function pdfDownload(){
+  if(!pdfObjectURL) return;
+  const a=document.createElement('a');
+  a.href=pdfObjectURL;
+  a.download=pdfFileName+'.pdf';
+  a.click();
+}
+
+// Track scroll → update current page indicator + sauvegarde Firebase
+let _fbSaveProgressTimer = null;
+document.getElementById('pdfCanvasWrap').addEventListener('scroll',()=>{
+  if(!pdfDoc) return;
+  const wrapRect=document.getElementById('pdfCanvasWrap').getBoundingClientRect();
+  for(let i=1;i<=pdfDoc.numPages;i++){
+    const el=document.getElementById('pdf-page-'+i);
+    if(el){
+      const r=el.getBoundingClientRect();
+      if(r.top>=wrapRect.top-120){
+        if(pdfCurrentPage !== i) {
+          pdfCurrentPage=i;
+          document.getElementById('pdfPageInd').textContent=`${i} / ${pdfDoc.numPages}`;
+          document.getElementById('pdfBtnPrev').disabled=i<=1;
+          document.getElementById('pdfBtnNext').disabled=i>=pdfDoc.numPages;
+          // Sauvegarder dans Firebase (debounced)
+          if(currentPdfId) {
+            clearTimeout(_fbSaveProgressTimer);
+            _fbSaveProgressTimer = setTimeout(()=>{
+              const page0 = i - 1; // 0-indexed
+              const total = pdfDoc.numPages;
+              fbProgress[currentPdfId] = {
+                page: page0,
+                totalPages: total,
+                pct: Math.round((page0 / Math.max(1, total-1)) * 100),
+                status: page0 >= total-1 ? 'completed' : (page0 > 0 ? 'reading' : 'new')
+              };
+              setFbStatus('syncing');
+              fbSaveProgress(currentPdfId, page0, total).then(()=>{
+                setFbStatus('synced');
+                refreshPdfCards(currentPdfId);
+                // Toast quand terminé
+                if(page0 >= total-1) showToast('✅ Livre terminé ! Bravo !');
+              }).catch(()=>setFbStatus('error'));
+            }, 800);
+          }
+        }
+        break;
+      }
+    }
+  }
+});
+
+// ============================================================
+//  UPLOAD
+// ============================================================
+function openUpload(){ document.getElementById('uploadOverlay').classList.add('open'); }
+function closeUpload(){ document.getElementById('uploadOverlay').classList.remove('open'); }
+
+function handleFile(e){
+  const file=e.target.files[0];
+  if(!file) return;
+  const name=file.name.replace(/\.pdf$/i,'');
+  const id='local_'+Date.now();
+  const entry={id,title:name,file,color:'#4a6741',emoji:'📄'};
+  myPDFs.push(entry);
+  // Sauvegarder les métadonnées dans Firebase
+  setFbStatus('syncing');
+  fbSaveBook(id, { title: name, color: '#4a6741', emoji: '📄', addedAt: new Date().toISOString() })
+    .then(()=>setFbStatus('synced')).catch(()=>setFbStatus('error'));
+  addPDFToUI(entry, false);
+  closeUpload();
+  openPDFFile(file, name, id);
+  e.target.value='';
+}
+
+function getPdfProgressLabel(id) {
+  const prog = fbProgress[id];
+  if (!prog || !prog.totalPages) return '';
+  if (prog.status === 'completed') return '✅ Terminé';
+  if (prog.page > 0) return `📖 p.${prog.page + 1} / ${prog.totalPages}`;
+  return '';
+}
+
+function getPdfProgressPct(id) {
+  const prog = fbProgress[id];
+  if (!prog || !prog.totalPages) return 0;
+  return prog.pct || 0;
+}
+
+function renderPdfCardHtml(entry) {
+  const prog = fbProgress[entry.id];
+  const label = getPdfProgressLabel(entry.id);
+  const pct = getPdfProgressPct(entry.id);
+  const isCompleted = prog && prog.status === 'completed';
+  const isReading = prog && prog.page > 0 && !isCompleted;
+  const hasFile = !!entry.file;
+  const openFn = hasFile
+    ? `openPDFFile(myPDFs.find(p=>p.id==='${entry.id}').file,'${entry.title.replace(/'/g,"\\'")}','${entry.id}')`
+    : `showToast('⚠️ Ce PDF doit être ré-importé (fichier non stocké en cloud)')`;
+
+  let badgeHtml = `<span class="bc-badge badge-local">Local</span>`;
+  if (isCompleted) badgeHtml = `<span class="bc-badge badge-completed">✅ Terminé</span>`;
+  else if (isReading) badgeHtml = `<span class="bc-badge badge-reading">📖 En cours</span>`;
+
+  let progHtml = '';
+  if (label) {
+    progHtml = `<div class="pdf-prog-wrap">
+      <div class="pdf-prog-label">${label}</div>
+      <div class="pdf-prog-bar-bg"><div class="pdf-prog-bar-fill" style="width:${pct}%"></div></div>
+    </div>`;
+  }
+
+  let resumeBtn = '';
+  if (isReading && hasFile) {
+    resumeBtn = `<button class="btn-resume" onclick="event.stopPropagation();${openFn}">▶ Reprendre p.${prog.page + 1}</button>`;
+  }
+
+  return `<div class="bc-cover" style="background:linear-gradient(150deg,#4a6741,#2a3d25);position:relative">
+        📄
+        <button class="pdf-delete-btn" onclick="event.stopPropagation();deletePDF('${entry.id}')" title="Supprimer">✕</button>
+      </div>
+      <div class="bc-title">${entry.title}</div>
+      <div class="bc-author">PDF importé</div>
+      ${badgeHtml}
+      ${progHtml}
+      ${resumeBtn}`;
+}
+
+function addPDFToUI(entry, fromFirebase=false){
+  // Si depuis Firebase et que la carte existe déjà, on rafraîchit seulement
+  const existingCard = document.getElementById('card-home-'+entry.id);
+
+  // Sidebar
+  const list=document.getElementById('myPDFsList');
+  if(list.querySelector('.sb-empty')) list.innerHTML='';
+  if(!document.getElementById('sb-pdf-'+entry.id)){
+    const div=document.createElement('div');
+    div.className='book-thumb';
+    div.id='sb-pdf-'+entry.id;
+    div.innerHTML=`<div class="bm-cover" style="background:#4a6741">📄</div>
+      <div class="bm-info"><div class="bm-title">${entry.title}</div><div class="bm-sub">${entry.file?'PDF local':'Méta. sauvegardée'}</div></div>`;
+    div.onclick=()=>{
+      if(entry.file) openPDFFile(entry.file,entry.title,entry.id);
+      else showToast('⚠️ Ré-importez ce PDF (le fichier n\'est pas stocké en cloud)');
+    };
+    list.appendChild(div);
+  }
+
+  // Home grid
+  document.getElementById('homeLocalEmpty').style.display='none';
+  const hg=document.getElementById('homeLocalGrid');
+  hg.style.display='grid';
+  if(!document.getElementById('card-home-'+entry.id)){
+    const hasFile = !!entry.file;
+    const openFn = hasFile
+      ? `openPDFFile(myPDFs.find(p=>p.id==='${entry.id}').file,'${entry.title.replace(/'/g,"\\'")}','${entry.id}')`
+      : `showToast('⚠️ Ce PDF doit être ré-importé')`;
+    const div=document.createElement('div');
+    div.className='book-card';
+    div.id='card-home-'+entry.id;
+    div.setAttribute('onclick', openFn);
+    div.innerHTML = renderPdfCardHtml(entry);
+    hg.appendChild(div);
+  } else {
+    document.getElementById('card-home-'+entry.id).innerHTML = renderPdfCardHtml(entry);
+  }
+
+  // Library
+  document.getElementById('libEmpty').style.display='none';
+  const lg=document.getElementById('libGrid');
+  lg.style.display='grid';
+  if(!document.getElementById('card-lib-'+entry.id)){
+    const hasFile = !!entry.file;
+    const openFn = hasFile
+      ? `openPDFFile(myPDFs.find(p=>p.id==='${entry.id}').file,'${entry.title.replace(/'/g,"\\'")}','${entry.id}')`
+      : `showToast('⚠️ Ce PDF doit être ré-importé')`;
+    const div=document.createElement('div');
+    div.className='book-card';
+    div.id='card-lib-'+entry.id;
+    div.setAttribute('onclick', openFn);
+    div.innerHTML = renderPdfCardHtml(entry);
+    lg.appendChild(div);
+  } else {
+    document.getElementById('card-lib-'+entry.id).innerHTML = renderPdfCardHtml(entry);
+  }
+}
+
+function refreshPdfCards(id) {
+  const entry = myPDFs.find(p=>p.id===id);
+  if(!entry) return;
+  const homeCard = document.getElementById('card-home-'+id);
+  const libCard  = document.getElementById('card-lib-'+id);
+  if(homeCard) homeCard.innerHTML = renderPdfCardHtml(entry);
+  if(libCard)  libCard.innerHTML  = renderPdfCardHtml(entry);
+}
+
+function deletePDF(id) {
+  if(!confirm('Supprimer ce livre de votre bibliothèque ?')) return;
+  const idx = myPDFs.findIndex(p=>p.id===id);
+  if(idx !== -1) myPDFs.splice(idx, 1);
+  ['card-home-','card-lib-','sb-pdf-'].forEach(prefix => {
+    const el = document.getElementById(prefix+id);
+    if(el) el.remove();
+  });
+  const hg = document.getElementById('homeLocalGrid');
+  if(hg && hg.children.length === 0){ hg.style.display='none'; document.getElementById('homeLocalEmpty').style.display=''; }
+  const lg = document.getElementById('libGrid');
+  if(lg && lg.children.length === 0){ lg.style.display='none'; document.getElementById('libEmpty').style.display=''; }
+  const sb = document.getElementById('myPDFsList');
+  if(sb && sb.children.length === 0) sb.innerHTML='<div class="sb-empty">Aucun PDF importé</div>';
+  setFbStatus('syncing');
+  fbDeleteBook(id).then(()=>setFbStatus('synced')).catch(()=>setFbStatus('error'));
+  if(currentPdfId === id){ pdfTtsStop(); if(pdfDoc){pdfDoc.destroy();pdfDoc=null;} currentPdfId=null; showView('home',document.getElementById('nav-home')); }
+  showToast('🗑 Livre supprimé');
+}
+
+// Drag & drop
+const dz=document.getElementById('dropZone');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag')});
+dz.addEventListener('dragleave',()=>dz.classList.remove('drag'));
+dz.addEventListener('drop',e=>{
+  e.preventDefault();dz.classList.remove('drag');
+  const file=e.dataTransfer.files[0];
+  if(file&&file.type==='application/pdf') handleFile({target:{files:[file]}});
+  else showToast('⚠️ Veuillez déposer un fichier PDF');
+});
+document.getElementById('uploadOverlay').addEventListener('click',e=>{
+  if(e.target===e.currentTarget) closeUpload();
+});
+
+// ============================================================
+//  SEARCH
+// ============================================================
+function doSearch(){
+  showView('search',document.getElementById('nav-search'));
+  const q=document.getElementById('searchInput').value.toLowerCase().trim();
+  const sl=document.getElementById('sLoading');
+  const sr=document.getElementById('searchResults');
+  sl.style.display='block'; sr.innerHTML='';
+  setTimeout(()=>{
+    sl.style.display='none';
+    const res=q?searchData.filter(b=>b.title.toLowerCase().includes(q)||b.author.toLowerCase().includes(q)||b.desc.toLowerCase().includes(q)):searchData;
+    if(!res.length){
+      sr.innerHTML=`<div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+        <h3>Aucun résultat</h3><p>Essayez d'autres mots-clés</p></div>`;
+      return;
+    }
+    sr.innerHTML=res.map(b=>`
+      <div class="src-card" onclick="openClassic('${b.id}')">
+        <div class="src-cover" style="background:linear-gradient(150deg,${b.color},${darken(b.color)})">${b.emoji}</div>
+        <div class="src-info">
+          <div class="src-title">${b.title}</div>
+          <div class="src-author">${b.author}</div>
+          <div class="src-desc">${b.desc}</div>
+          <div class="src-acts">
+            <button class="btn-sm btn-read" onclick="event.stopPropagation();openClassic('${b.id}')">📖 Lire gratuitement</button>
+            <button class="btn-sm btn-dl" onclick="event.stopPropagation();window.open('https://www.gutenberg.org/ebooks/${b.gutId}','_blank')">⬇ Télécharger</button>
+          </div>
+        </div>
+      </div>`).join('');
+  },700);
+}
+
+document.getElementById('searchInput').addEventListener('keypress',e=>{
+  if(e.key==='Enter') doSearch();
+});
+
+// ============================================================
+//  TOAST
+// ============================================================
+let toastTimer=null;
+function showToast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg;
+  t.classList.add('show');
+  if(toastTimer) clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),3200);
+}
+
+// ============================================================
+//  KEYBOARD SHORTCUTS
+// ============================================================
+document.addEventListener('keydown',e=>{
+  const readerActive=document.getElementById('view-reader').classList.contains('active');
+  const pdfActive=document.getElementById('view-pdfreader').classList.contains('active');
+  if(readerActive){
+    if(e.key==='ArrowRight'||e.key==='ArrowDown') nextPage();
+    if(e.key==='ArrowLeft'||e.key==='ArrowUp') prevPage();
+    if(e.key==='Escape') goBack();
+  }
+  if(pdfActive){
+    if(e.key==='ArrowRight'||e.key==='ArrowDown') pdfNextPage();
+    if(e.key==='ArrowLeft'||e.key==='ArrowUp') pdfPrevPage();
+    if(e.key==='+') pdfZoomIn();
+    if(e.key==='-') pdfZoomOut();
+    if(e.key==='Escape') goBack();
+  }
+});
+
+// ============================================================
+//  TTS PDF — Lecture audio naturelle avec surlignage visuel
+// ============================================================
+let pdfTtsUtterance = null;
+let pdfTtsPlaying = false;
+let pdfTtsSpeed = 1.0;
+let pdfPageTextCache = {};     // cache texte brut par page
+let pdfPageItemsCache = {};    // cache items PDF.js (avec positions) par page
+let pdfTtsHighlightCanvas = null; // canvas overlay actuel
+let pdfTtsCurrentPageRendered = 0;
+
+// ── Extraction du texte avec positions (pour surlignage) ──
+async function pdfExtractPageItems(pageNum) {
+  if(pdfPageItemsCache[pageNum]) return pdfPageItemsCache[pageNum];
+  if(!pdfDoc) return [];
+  try {
+    const page = await pdfDoc.getPage(pageNum);
+    const content = await page.getTextContent();
+    const vp = page.getViewport({ scale: pdfZoom });
+    // Chaque item : { str, x, y, w, h } en coordonnées canvas
+    const items = content.items.map(item => {
+      const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
+      return {
+        str: item.str,
+        x: tx[4],
+        y: tx[5] - item.height * pdfZoom,
+        w: item.width  * pdfZoom,
+        h: item.height * pdfZoom,
+      };
+    });
+    pdfPageItemsCache[pageNum] = items;
+    return items;
+  } catch(e) { return []; }
+}
+
+async function pdfExtractPageText(pageNum) {
+  if(pdfPageTextCache[pageNum]) return pdfPageTextCache[pageNum];
+  if(!pdfDoc) return '';
+  try {
+    const page = await pdfDoc.getPage(pageNum);
+    const content = await page.getTextContent();
+    const text = content.items.map(i => i.str).join(' ').replace(/\s+/g,' ').trim();
+    pdfPageTextCache[pageNum] = text;
+    return text;
+  } catch(e) { return ''; }
+}
+
+// ── Préparation du texte pour lecture naturelle ────────────
+// Respecte toutes les ponctuations avec des pauses calibrées
+// pour une lecture fluide et humaine (Web Speech API)
+function pdfTtsPrepareNaturalText(raw) {
+  return raw
+    // Nettoyer les artefacts PDF courants (traits d'union en fin de ligne)
+    .replace(/-\s+/g, '')
+    // Points de suspension → pause très longue
+    .replace(/…/g, '...   ')
+    // Tiret long (dialogue) → pause moyenne comme une virgule
+    .replace(/[—–]/g, ',  ')
+    // Point d'exclamation / interrogation → pause longue + légère montée
+    .replace(/([!?])\s*/g, '$1   ')
+    // Point final → pause longue
+    .replace(/\.\s*/g, '.   ')
+    // Deux-points → pause moyenne (annonce)
+    .replace(/:\s*/g, ':  ')
+    // Point-virgule → pause entre virgule et point
+    .replace(/;\s*/g, ';  ')
+    // Virgule → pause courte naturelle
+    .replace(/,\s*/g, ',  ')
+    // Parenthèses ouvrantes → légère pause avant
+    .replace(/\s*\(/g, '  (')
+    // Parenthèses fermantes → légère pause après
+    .replace(/\)\s*/g, ')  ')
+    // Guillemets ouvrants → pause courte
+    .replace(/[«"]\s*/g, '  ')
+    // Guillemets fermants → pause courte
+    .replace(/\s*[»"]/g, '  ')
+    // Nettoyer les espaces excessifs
+    .replace(/ {4,}/g, '   ')
+    .trim();
+}
+
+// ── Overlay de surlignage sur le canvas PDF ────────────────
+function pdfTtsGetOrCreateOverlay(pageNum) {
+  const wrap = document.getElementById('pdf-page-' + pageNum);
+  if(!wrap) return null;
+  let overlay = wrap.querySelector('.pdf-tts-overlay');
+  if(!overlay) {
+    const baseCanvas = wrap.querySelector('canvas');
+    if(!baseCanvas) return null;
+    overlay = document.createElement('canvas');
+    overlay.className = 'pdf-tts-overlay';
+    overlay.width  = baseCanvas.width;
+    overlay.height = baseCanvas.height;
+    overlay.style.cssText = `position:absolute;top:0;left:0;pointer-events:none;border-radius:2px;`;
+    wrap.style.position = 'relative';
+    wrap.appendChild(overlay);
+  }
+  return overlay;
+}
+
+function pdfTtsClearOverlay(pageNum) {
+  const wrap = document.getElementById('pdf-page-' + pageNum);
+  if(!wrap) return;
+  const overlay = wrap.querySelector('.pdf-tts-overlay');
+  if(overlay) {
+    const ctx = overlay.getContext('2d');
+    ctx.clearRect(0, 0, overlay.width, overlay.height);
+  }
+}
+
+function pdfTtsClearAllOverlays() {
+  document.querySelectorAll('.pdf-tts-overlay').forEach(c => {
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+  });
+}
+
+// Dessine un surligneur sur la zone correspondant à charIndex dans le texte
+// — Ligne courante en fond doux + mot actif en surbrillance forte
+function pdfTtsHighlightAt(charIndex, pageNum, rawText, items) {
+  const overlay = pdfTtsGetOrCreateOverlay(pageNum);
+  if(!overlay) return;
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+  // ── Étape 1 : trouver le mot actif par charIndex ──────────
+  let pos = 0;
+  let targetItem = null;
+  let targetItemIdx = -1;
+
+  for(let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if(!item.str.trim()) { pos += item.str.length + 1; continue; }
+    const itemEnd = pos + item.str.length;
+    if(charIndex >= pos && charIndex < itemEnd + 1) {
+      targetItem = item;
+      targetItemIdx = i;
+      break;
+    }
+    pos += item.str.length + 1;
+  }
+
+  if(!targetItem) return;
+
+  // ── Étape 2 : trouver tous les items de la même ligne ─────
+  // (items dont le centre Y est à moins de 6px du mot actif)
+  const lineY = targetItem.y + targetItem.h / 2;
+  const lineItems = items.filter(it =>
+    it.str.trim() &&
+    Math.abs((it.y + it.h / 2) - lineY) < 6
+  );
+
+  // Boîte englobante de la ligne complète
+  let lx1 = Infinity, ly1 = Infinity, lx2 = -Infinity, ly2 = -Infinity;
+  for(const it of lineItems) {
+    lx1 = Math.min(lx1, it.x);
+    ly1 = Math.min(ly1, it.y);
+    lx2 = Math.max(lx2, it.x + it.w);
+    ly2 = Math.max(ly2, it.y + it.h);
+  }
+
+  const pad = 4;
+  ctx.save();
+
+  // ── Fond de ligne : jaune très doux (guide de lecture) ────
+  ctx.fillStyle = 'rgba(200, 146, 42, 0.13)';
+  ctx.beginPath();
+  ctx.roundRect(lx1 - pad, ly1 - pad, (lx2 - lx1) + pad*2, (ly2 - ly1) + pad*2, 4);
+  ctx.fill();
+
+  // ── Mot actif : surbrillance forte ────────────────────────
+  const wx1 = targetItem.x - 2;
+  const wy1 = targetItem.y - 2;
+  const wx2 = targetItem.x + targetItem.w + 2;
+  const wy2 = targetItem.y + targetItem.h + 2;
+
+  // Fond du mot actif
+  ctx.fillStyle = 'rgba(200, 146, 42, 0.42)';
+  ctx.beginPath();
+  ctx.roundRect(wx1, wy1, wx2 - wx1, wy2 - wy1, 3);
+  ctx.fill();
+
+  // Bordure du mot actif
+  ctx.strokeStyle = 'rgba(200, 146, 42, 0.75)';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // ── Soulignement de la ligne (trait bas) ──────────────────
+  ctx.strokeStyle = 'rgba(200, 146, 42, 0.30)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(lx1 - pad, ly2 + 3);
+  ctx.lineTo(lx2 + pad, ly2 + 3);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // ── Scroll doux vers la ligne si hors écran ───────────────
+  const wrap = document.getElementById('pdf-page-' + pageNum);
+  if(wrap) {
+    const wrapRect = wrap.getBoundingClientRect();
+    const hlTop = wrapRect.top + ly1 - 60;
+    const hlBot = wrapRect.top + ly2 + 60;
+    const canvasWrap = document.getElementById('pdfCanvasWrap');
+    const cwRect = canvasWrap.getBoundingClientRect();
+    if(hlTop < cwRect.top || hlBot > cwRect.bottom) {
+      canvasWrap.scrollBy({ top: hlTop - cwRect.top - 140, behavior: 'smooth' });
+    }
+  }
+}
+
+function pdfTtsUpdateVoiceSelect() {
+  const src = document.getElementById('ttsVoiceSelect');
+  const dst = document.getElementById('pdfTtsVoiceSelect');
+  if(!src || !dst) return;
+  dst.innerHTML = src.innerHTML;
+  dst.value = src.value;
+}
+
+async function pdfTtsToggle() {
+  if(pdfTtsPlaying) { pdfTtsPause(); } else { await pdfTtsPlay(); }
+}
+
+async function pdfTtsPlay() {
+  if(!('speechSynthesis' in window)) { showToast('⚠️ Votre navigateur ne supporte pas la lecture audio'); return; }
+  speechSynthesis.cancel();
+  const label = document.getElementById('pdfTtsLabel');
+  label.textContent = '⏳ Extraction du texte…';
+
+  const rawText = await pdfExtractPageText(pdfCurrentPage);
+  if(!rawText || rawText.length < 10) {
+    showToast('⚠️ Aucun texte extractible sur cette page (image ou scan)');
+    label.textContent = 'Lecture audio de la page courante';
+    return;
+  }
+
+  // Charger les items de positionnement en parallèle
+  const items = await pdfExtractPageItems(pdfCurrentPage);
+  pdfTtsCurrentPageRendered = pdfCurrentPage;
+  pdfTtsClearAllOverlays();
+
+  // Texte rendu naturel pour la synthèse
+  const text = pdfTtsPrepareNaturalText(rawText);
+
+  pdfTtsUtterance = new SpeechSynthesisUtterance(text);
+  pdfTtsUtterance.lang = 'fr-FR';
+  // Vitesse réduite à 0.82 pour une lecture humaine, naturelle et posée
+  pdfTtsUtterance.rate  = pdfTtsSpeed * 0.82;
+  pdfTtsUtterance.pitch = 1.0;   // neutre = plus naturel que 1.05
+  pdfTtsUtterance.volume = 1.0;
+
+  const voice = ttsGetBestVoice();
+  if(voice) pdfTtsUtterance.voice = voice;
+
+  pdfTtsUtterance.onstart = () => { pdfTtsPlaying = true; pdfUpdateTtsBtn(); };
+
+  pdfTtsUtterance.onend = () => {
+    pdfTtsPlaying = false;
+    pdfUpdateTtsBtn();
+    pdfTtsClearAllOverlays();
+    label.textContent = '✓ Lecture terminée';
+    setTimeout(() => label.textContent = 'Lecture audio de la page courante', 2500);
+  };
+
+  pdfTtsUtterance.onerror = () => {
+    pdfTtsPlaying = false;
+    pdfUpdateTtsBtn();
+    pdfTtsClearAllOverlays();
+  };
+
+  // ── Table de correspondance : charIndex(text) → charIndex(rawText) ──
+  // On découpe les deux textes mot par mot et on mappe les positions
+  const rawWords = rawText.split(/\s+/);
+  const textWords = text.split(/\s+/);
+  // rawWordPositions[i] = position du mot i dans rawText
+  const rawWordPositions = [];
+  let rPos = 0;
+  for(const w of rawWords) {
+    const idx = rawText.indexOf(w, rPos);
+    rawWordPositions.push(idx >= 0 ? idx : rPos);
+    rPos = idx >= 0 ? idx + w.length : rPos + w.length;
+  }
+
+  pdfTtsUtterance.onboundary = (e) => {
+    if(e.name === 'word' && items.length > 0) {
+      const progress = Math.round((e.charIndex / text.length) * 100);
+      label.textContent = `🎵 ${progress}%`;
+
+      // Trouver l'index du mot dans text pour mapper vers rawText
+      const textBefore = text.substring(0, e.charIndex);
+      const wordIdx = textBefore.split(/\s+/).filter(w => w.length > 0).length;
+      const rawCharIndex = rawWordPositions[Math.min(wordIdx, rawWordPositions.length - 1)] || e.charIndex;
+
+      // Surligner la position dans le PDF (avec l'index dans rawText)
+      pdfTtsHighlightAt(rawCharIndex, pdfTtsCurrentPageRendered, rawText, items);
+    }
+  };
+
+  speechSynthesis.speak(pdfTtsUtterance);
+}
+
+function pdfTtsPause() {
+  if(speechSynthesis.speaking) {
+    if(speechSynthesis.paused) { speechSynthesis.resume(); pdfTtsPlaying = true; }
+    else { speechSynthesis.pause(); pdfTtsPlaying = false; }
+    pdfUpdateTtsBtn();
+  }
+}
+
+function pdfTtsStop() {
+  speechSynthesis.cancel();
+  pdfTtsPlaying = false;
+  pdfTtsClearAllOverlays();
+  pdfUpdateTtsBtn();
+  const label = document.getElementById('pdfTtsLabel');
+  if(label) label.textContent = 'Lecture audio de la page courante';
+}
+
+function pdfUpdateTtsBtn() {
+  const btn = document.getElementById('pdfTtsPlayBtn');
+  if(!btn) return;
+  if(pdfTtsPlaying) { btn.innerHTML = '⏸ Pause'; btn.classList.add('playing'); }
+  else { btn.innerHTML = '🔊 Écouter la page'; btn.classList.remove('playing'); }
+}
+
+function pdfTtsChangeSpeed(s, btn) {
+  pdfTtsSpeed = s;
+  document.querySelectorAll('#pdfTtsBar .tts-speed').forEach(b => b.classList.remove('active'));
+  if(btn) btn.classList.add('active');
+  if(pdfTtsPlaying) { pdfTtsStop(); setTimeout(() => pdfTtsPlay(), 100); }
+  showToast(`Vitesse : ${s}×`);
+}
+
+// Vider les caches de position quand on re-zoom (les coordonnées changent)
+const _origPdfZoomIn  = pdfZoomIn;
+const _origPdfZoomOut = pdfZoomOut;
+
+// ============================================================
+//  ASSISTANT IA — PDF
+// ============================================================
+let pdfAiPanelOpen = false;
+let pdfAiConversation = [];
+let pdfAiIsThinking = false;
+
+function togglePdfAIPanel() {
+  pdfAiPanelOpen = !pdfAiPanelOpen;
+  const panel = document.getElementById('pdfAiPanel');
+  const btn = document.getElementById('pdfAiToggleBtn');
+  panel.classList.toggle('hidden', !pdfAiPanelOpen);
+  btn.classList.toggle('active', pdfAiPanelOpen);
+}
+
+async function getPdfCurrentPageText() {
+  const text = await pdfExtractPageText(pdfCurrentPage);
+  const title = document.getElementById('pdfTitle').textContent;
+  if(!text || text.length < 10) return `Document PDF : "${title}"\nPage ${pdfCurrentPage}\n\n[Page sans texte extractible — image ou scan]`;
+  return `Document PDF : "${title}"\nPage ${pdfCurrentPage} / ${pdfDoc ? pdfDoc.numPages : '?'}\n\nContenu de la page :\n${text.substring(0, 2500)}`;
+}
+
+function pdfAiAddMessage(role, text) {
+  const div = document.createElement('div');
+  div.className = `ai-msg ${role}`;
+  div.textContent = text;
+  const container = document.getElementById('pdfAiMessages');
+  container.appendChild(div);
+  container.scrollTop = container.scrollHeight;
+  return div;
+}
+
+function pdfAiQuick(prompt) {
+  document.getElementById('pdfAiInput').value = prompt;
+  pdfAiSend();
+}
+
+async function pdfAiSend() {
+  if(pdfAiIsThinking) return;
+  const input = document.getElementById('pdfAiInput');
+  const userMsg = input.value.trim();
+  if(!userMsg) return;
+  input.value = '';
+  pdfAiIsThinking = true;
+  document.getElementById('pdfAiSendBtn').disabled = true;
+
+  pdfAiAddMessage('user', userMsg);
+  const thinkingDiv = pdfAiAddMessage('thinking', '✦ Lecture de la page en cours…');
+
+  const passage = await getPdfCurrentPageText();
+  const systemPrompt = `Tu es un assistant intelligent et bienveillant. Tu aides l'utilisateur à comprendre le contenu d'un document PDF. Réponds en français, de façon claire et concise (4-6 phrases sauf si nécessaire). Voici le contenu de la page courante :\n\n${passage}`;
+
+  const messages = [
+    ...pdfAiConversation,
+    { role: 'user', content: userMsg }
+  ];
+
+  try {
+    const response = await apiFetch({
+      model: 'claude-sonnet-4-20250514',
+      max_tokens: 1000,
+      system: systemPrompt,
+      messages: messages
+    });
+    const data = await response.json();
+    const reply = data.content && data.content[0] ? data.content[0].text : "Désolé, je n'ai pas pu répondre.";
+    thinkingDiv.remove();
+    pdfAiAddMessage('assistant', reply);
+    pdfAiConversation.push({ role: 'user', content: userMsg });
+    pdfAiConversation.push({ role: 'assistant', content: reply });
+    if(pdfAiConversation.length > 20) pdfAiConversation = pdfAiConversation.slice(-20);
+  } catch(err) {
+    thinkingDiv.remove();
+    if(err.message === 'NO_KEY'){
+      pdfAiAddMessage('assistant', '🔑 Aucune clé API configurée. Cliquez sur « Clé API » dans la barre du haut pour en ajouter une.');
+      openApiKeyModal();
+    } else {
+      pdfAiAddMessage('assistant', '⚠️ Erreur de connexion. Vérifiez votre connexion internet ou votre clé API.');
+    }
+  }
+
+  pdfAiIsThinking = false;
+  document.getElementById('pdfAiSendBtn').disabled = false;
+  input.focus();
+}
+
+// ============================================================
+//  START
+// ============================================================
+initHome();
+</script>
+</body>
+</html>
